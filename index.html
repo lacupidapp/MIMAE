@@ -4968,6 +4968,7 @@ async function executeDelete() {
           <button class="ca-btn-primary" onclick="startProAnalysis()"><i class=ic-camera></i> Full Analysis · photos + draping</button>
           <div class="ca-or">or</div>
           <button class="ca-btn-ghost" onclick="startColourQuiz()">Quick Quiz (estimate)</button>
+          <button class="ca-btn-ghost" onclick="openTryOn('lips')" style="margin-top:10px;">Virtual Try-On · live camera</button>
         </div>
         <div id="colour-saved-preview"></div>
       </div>
@@ -9415,6 +9416,7 @@ function renderColourResult(r){
     <div class="cw-title" style="color:${accent};${r.name.length > 11 ? 'font-size:31px;letter-spacing:3px;' : ''}">${escHTML(r.name)}</div>
     <div class="cw-korean">${escHTML(r.korean||'')}</div>
     <div class="cw-keywords">${keywords.map(k=>`<span>${k}</span>`).join('')}</div>
+    <button class="ca-tryon-card" onclick="openTryOn('drape')"><span class="dots">${r.lips.slice(0,2).map(m=>`<i style="background:${m.c}"></i>`).join('')}${r.best.slice(0,2).map(c=>`<i style="background:${c}"></i>`).join('')}</span><span><b>See it on you</b>Live try-on · lips, blush, eyes, colours</span><em>→</em></button>
 
     ${locked ? `<p class="cw-desc">${escHTML(r.desc)}</p>
     <div class="cw-lock-card">
@@ -13424,6 +13426,293 @@ button > [class^=ic-] { vertical-align:-0.2em; }
 .jw-insight-l b { font-weight:500; color:var(--pink-deep); }
 .jw-foot { font-size:11px; color:var(--text-muted); margin-top:12px; text-align:center; }
 </style>
+<style id="tryon-css">
+/* ── MIMAE Mirror: live virtual try-on ── */
+#tryon { position:fixed; inset:0; z-index:950; background:#14050d; color:#fff; font-family:'DM Sans',sans-serif; display:flex; flex-direction:column; }
+#tryon .to-stage { position:relative; flex:1; min-height:0; overflow:hidden; background:#14050d; }
+#tryon canvas#to-canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+#tryon video { display:none; }
+#tryon .to-top { position:absolute; top:0; left:0; right:0; z-index:3; display:flex; align-items:center; justify-content:space-between; padding:calc(env(safe-area-inset-top) + 14px) 18px 30px; background:linear-gradient(rgba(20,5,13,0.65),transparent); }
+#tryon .to-x { width:36px; height:36px; border-radius:50%; border:1px solid rgba(255,255,255,0.25); background:rgba(20,5,13,0.35); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); color:#fff; font-size:18px; cursor:pointer; }
+#tryon .to-title { text-align:center; }
+#tryon .to-title b { display:block; font-family:'Cormorant Garamond',serif; font-weight:500; font-size:22px; letter-spacing:0.02em; }
+#tryon .to-title span { font-size:10px; letter-spacing:0.16em; text-transform:uppercase; color:rgba(255,232,240,0.65); }
+#tryon .to-status { position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:30px; color:rgba(255,232,240,0.8); font-size:13px; line-height:1.6; }
+#tryon .to-status b { font-family:'Cormorant Garamond',serif; font-weight:500; font-size:24px; color:#fff; }
+#tryon .to-spin { width:26px; height:26px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.2); border-top-color:#f6c7d8; animation:toSpin 0.9s linear infinite; }
+@keyframes toSpin { to { transform:rotate(360deg); } }
+#tryon .to-verdict { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); z-index:3; padding:8px 16px; border-radius:20px; background:rgba(20,5,13,0.5); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border:1px solid rgba(255,255,255,0.14); font-size:12px; white-space:nowrap; transition:opacity .2s; }
+#tryon .to-verdict.good { color:#ffe3ec; } #tryon .to-verdict.bad { color:#ffd0b0; }
+#tryon .to-side { position:absolute; right:14px; top:50%; transform:translateY(-50%); z-index:3; display:flex; flex-direction:column; gap:12px; }
+#tryon .to-side button { width:44px; height:44px; border-radius:50%; border:1px solid rgba(255,255,255,0.22); background:rgba(20,5,13,0.38); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); color:#fff; font:500 10px 'DM Sans',sans-serif; letter-spacing:0.04em; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none; }
+#tryon .to-side button.on { background:#fff; color:#3d1a2e; }
+#tryon .to-panel { flex-shrink:0; padding:14px 0 calc(env(safe-area-inset-bottom) + 16px); background:rgba(255,250,252,0.97); color:#3d1a2e; border-radius:22px 22px 0 0; margin-top:-22px; position:relative; z-index:4; }
+#tryon .to-tabs { display:flex; justify-content:center; gap:4px; padding:0 16px 12px; }
+#tryon .to-tab { padding:7px 14px; border-radius:20px; border:none; background:none; color:#9a7d8a; font:500 12px 'DM Sans',sans-serif; letter-spacing:0.04em; cursor:pointer; }
+#tryon .to-tab.on { background:#3d1a2e; color:#fff; }
+#tryon .to-k { font-size:10px; letter-spacing:0.16em; text-transform:uppercase; color:#b08a76; padding:0 20px 8px; display:flex; justify-content:space-between; }
+#tryon .to-k a { color:var(--pink-deep,#c4617a); text-decoration:none; letter-spacing:0.08em; cursor:pointer; }
+#tryon .to-row { display:flex; gap:14px; overflow-x:auto; padding:2px 20px 10px; scrollbar-width:none; }
+#tryon .to-row::-webkit-scrollbar { display:none; }
+#tryon .to-sw { flex-shrink:0; width:58px; display:flex; flex-direction:column; align-items:center; gap:6px; background:none; border:none; cursor:pointer; padding:0; font:400 10px 'DM Sans',sans-serif; color:#6b4a5a; text-align:center; line-height:1.25; }
+#tryon .to-sw i { width:44px; height:44px; border-radius:50%; box-shadow:inset 0 0 0 1px rgba(0,0,0,0.06); position:relative; transition:transform .15s; }
+#tryon .to-sw i::after { content:''; position:absolute; inset:-5px; border-radius:50%; border:1px solid transparent; }
+#tryon .to-sw.on i { transform:scale(1.06); }
+#tryon .to-sw.on i::after { border-color:#3d1a2e; }
+#tryon .to-sw.off i { background:repeating-linear-gradient(45deg,#f3e6ec 0 4px,#fff 4px 8px); }
+#tryon .to-sw.avoid i { box-shadow:inset 0 0 0 1px rgba(0,0,0,0.06); }
+#tryon .to-slider { display:flex; align-items:center; gap:12px; padding:4px 20px 2px; font-size:11px; color:#9a7d8a; }
+#tryon .to-slider input { flex:1; accent-color:#3d1a2e; }
+#tryon .to-look { margin:4px 20px 0; width:calc(100% - 40px); padding:13px; border:none; border-radius:16px; background:#3d1a2e; color:#fff; font:500 13px 'DM Sans',sans-serif; cursor:pointer; }
+.ca-tryon-card { display:flex; align-items:center; gap:14px; width:100%; margin:18px 0 6px; padding:16px 18px; border-radius:20px; border:1px solid rgba(255,232,240,0.18); background:rgba(255,255,255,0.07); color:#fff; text-align:left; cursor:pointer; font-family:'DM Sans',sans-serif; }
+.ca-tryon-card .dots { display:flex; flex-shrink:0; }
+.ca-tryon-card .dots i { width:22px; height:22px; border-radius:50%; margin-left:-7px; border:1.5px solid rgba(255,250,252,0.9); }
+.ca-tryon-card .dots i:first-child { margin-left:0; }
+.ca-tryon-card b { display:block; font-family:'Cormorant Garamond',serif; font-weight:500; font-size:20px; }
+.ca-tryon-card span { font-size:12px; color:rgba(255,232,240,0.65); }
+.ca-tryon-card em { margin-left:auto; font-style:normal; font-size:18px; color:rgba(255,232,240,0.7); }
+</style>
+<script id="tryon-js">
+/* ══ MIMAE Mirror — live virtual try-on (on-device, nothing uploaded) ══ */
+const TO_LIPS_OUT = [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
+const TO_LIPS_IN  = [78,95,88,178,87,14,317,402,318,324,308,415,310,311,312,13,82,81,80,191];
+// Upper lid (outer → inner corner) and the lower edge of the brow above it (outer → inner)
+const TO_EYES = [
+  { lid:[33,246,161,160,159,158,157,173,133], brow:[46,53,52,65,55] },
+  { lid:[263,466,388,387,386,385,384,398,362], brow:[276,283,282,295,285] },
+];
+const TO_CHEEKS = [[205,50,187,123,117],[425,280,411,352,346]];
+const TO_DEFAULT = { // used before someone has a season
+  lips:[{c:'#C2577E',n:'Raspberry'},{c:'#E8836B',n:'Warm Peach'},{c:'#B5525C',n:'Rosewood'},{c:'#A33A3A',n:'Brick Red'},{c:'#D98C8C',n:'Rosy Nude'}],
+  blush:[{c:'#F4A3B5',n:'Cool Pink'},{c:'#FFA98A',n:'Apricot'},{c:'#D98C7A',n:'Terracotta'}],
+  shadow:[{c:'#C9A27A',n:'Champagne'},{c:'#8A5A3A',n:'Warm Brown'},{c:'#9A86B8',n:'Mauve'},{c:'#6C6A72',n:'Taupe'}],
+  best:['#E58FA8','#8FB3DE','#FF8C69','#7CC47F','#B9A3D9','#C2577E'], bestNames:['Rose','Powder Blue','Coral','Green','Lavender','Raspberry'],
+  avoid:[], avoidNames:[],
+};
+let TO = null, _toLandmarker = null;
+
+function toPalette(){
+  const r = S.colourResult && SEASON_DATA[S.colourResult.seasonKey];
+  return r ? { r, name:r.name } : { r:TO_DEFAULT, name:null };
+}
+function toShadeList(tab){
+  const { r } = toPalette();
+  if(tab==='drape') return [
+    ...r.best.map((c,i)=>({ c, n:r.bestNames?.[i]||'', good:true })),
+    ...(r.avoid||[]).map((c,i)=>({ c, n:r.avoidNames?.[i]||'', good:false })),
+  ];
+  return (r[tab]||[]).map(m=>({ c:m.c, n:m.n, good:true }));
+}
+
+async function toLoadLandmarker(){
+  if(_toLandmarker) return _toLandmarker;
+  const mp = await import(CA_MP + '/vision_bundle.mjs');
+  const files = await mp.FilesetResolver.forVisionTasks(CA_MP + '/wasm');
+  const make = (delegate) => mp.FaceLandmarker.createFromOptions(files, {
+    baseOptions:{ modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate },
+    runningMode:'VIDEO', numFaces:1 });
+  try { _toLandmarker = await make('GPU'); } catch(e){ _toLandmarker = await make('CPU'); }
+  return _toLandmarker;
+}
+
+async function openTryOn(tab){
+  if(document.getElementById('tryon')) return;
+  const { name } = toPalette();
+  TO = { tab: tab || 'lips', pick:{ lips:0, blush:-1, shadow:-1, drape:-1 }, amt:{ lips:0.55, blush:0.45, shadow:0.5, drape:1 }, before:false, raf:0, stream:null, lm:null, lastT:-1 };
+  const el = document.createElement('div'); el.id = 'tryon';
+  el.innerHTML = `
+    <div class="to-stage">
+      <video id="to-video" playsinline muted></video>
+      <canvas id="to-canvas"></canvas>
+      <div class="to-top">
+        <button class="to-x" onclick="closeTryOn()" aria-label="Close">×</button>
+        <div class="to-title"><b>Your Mirror</b><span>${name ? escHTML(name) : 'Try on'}</span></div>
+        <div style="width:36px"></div>
+      </div>
+      <div class="to-status" id="to-status"><div class="to-spin"></div>Opening your camera…</div>
+      <div class="to-side">
+        <button id="to-before" title="Hold to compare">Before</button>
+        <button onclick="toSnap()" title="Save photo"><i class=ic-camera></i></button>
+      </div>
+      <div class="to-verdict" id="to-verdict" style="opacity:0"></div>
+    </div>
+    <div class="to-panel" id="to-panel"></div>`;
+  document.body.appendChild(el);
+  const hold = el.querySelector('#to-before');
+  const on = (v)=>(e)=>{ e.preventDefault(); TO && (TO.before=v); hold.classList.toggle('on', v); };
+  hold.addEventListener('pointerdown', on(true)); ['pointerup','pointerleave','pointercancel'].forEach(t=>hold.addEventListener(t, on(false)));
+  toPanel();
+  const status = el.querySelector('#to-status');
+  try {
+    if(!navigator.mediaDevices?.getUserMedia) throw new Error('camera');
+    const [stream] = await Promise.all([
+      navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user', width:{ ideal:1280 }, height:{ ideal:960 } }, audio:false }),
+      toLoadLandmarker().then(l=>{ if(TO) TO.lm = l; }),
+    ]);
+    if(!TO){ stream.getTracks().forEach(t=>t.stop()); return; }
+    TO.stream = stream;
+    const v = el.querySelector('#to-video'); v.srcObject = stream; await v.play();
+    status.remove();
+    toLoop();
+  } catch(e){
+    const denied = e && (e.name==='NotAllowedError' || e.message==='camera');
+    status.innerHTML = denied
+      ? `<b>Camera needed</b>Allow camera access for this page in your browser settings, then try again. Nothing is recorded or uploaded.`
+      : `<b>Couldn’t start the mirror</b>Check your connection and try again.`;
+  }
+}
+
+function closeTryOn(){
+  if(!TO) return;
+  cancelAnimationFrame(TO.raf);
+  TO.stream?.getTracks().forEach(t=>t.stop());
+  TO = null;
+  document.getElementById('tryon')?.remove();
+}
+
+function toPanel(){
+  if(!TO) return;
+  const { r, name } = toPalette();
+  const tabs = [['lips','Lips'],['blush','Blush'],['shadow','Eyes'],['drape','Colours']];
+  const list = toShadeList(TO.tab), pick = TO.pick[TO.tab];
+  const label = TO.tab==='drape' ? (name ? 'Hold colours to your face' : 'Hold colours to your face')
+    : (name ? `Picked for ${name}` : 'Try a shade');
+  const sw = (s,i)=>`<button class="to-sw${i===pick?' on':''}${s.good?'':' avoid'}" onclick="toPick(${i})"><i style="background:${s.c}"></i>${escHTML(s.n)}</button>`;
+  let row;
+  if(TO.tab==='drape'){
+    const good = list.map((s,i)=>[s,i]).filter(([s])=>s.good), bad = list.map((s,i)=>[s,i]).filter(([s])=>!s.good);
+    row = `<div class="to-k"><span>${name?'Your colours':'Colours'}</span><a onclick="toPick(-1)">Clear</a></div>
+      <div class="to-row">${good.map(([s,i])=>sw(s,i)).join('')}</div>
+      ${bad.length ? `<div class="to-k"><span>Compare: colours to skip</span></div><div class="to-row">${bad.map(([s,i])=>sw(s,i)).join('')}</div>` : ''}`;
+  } else {
+    row = `<div class="to-k"><span>${label}</span></div>
+      <div class="to-row"><button class="to-sw off${pick<0?' on':''}" onclick="toPick(-1)"><i></i>None</button>${list.map(sw).join('')}</div>
+      <div class="to-slider">Sheer<input type="range" min="10" max="100" value="${Math.round(TO.amt[TO.tab]*100)}" oninput="TO.amt[TO.tab]=this.value/100">Bold</div>`;
+  }
+  document.getElementById('to-panel').innerHTML = `
+    <div class="to-tabs">${tabs.map(([k,l])=>`<button class="to-tab${TO.tab===k?' on':''}" onclick="TO.tab='${k}';toPanel()">${l}</button>`).join('')}</div>
+    ${row}
+    ${name ? `<button class="to-look" onclick="toFullLook()">Wear my ${escHTML(name)} look</button>`
+           : `<button class="to-look" onclick="closeTryOn();showScreen('colour')">Find my colours for personal shades</button>`}`;
+  toVerdict();
+}
+function toPick(i){ if(!TO) return; TO.pick[TO.tab] = i; toPanel(); }
+function toFullLook(){ Object.assign(TO.pick, { lips:0, blush:0, shadow:0 }); toPanel(); showToast('Your signature look'); }
+function toVerdict(){
+  const v = document.getElementById('to-verdict'); if(!v || !TO) return;
+  const { name } = toPalette();
+  if(TO.tab!=='drape' || TO.pick.drape<0 || !name){ v.style.opacity = 0; return; }
+  const s = toShadeList('drape')[TO.pick.drape];
+  v.className = 'to-verdict ' + (s.good ? 'good' : 'bad');
+  v.textContent = s.good ? `${s.n} · skin looks brighter and clearer` : `${s.n} · notice shadows and dullness`;
+  v.style.opacity = 1;
+}
+
+// ── Rendering ──
+function toLoop(){
+  if(!TO) return;
+  const v = document.getElementById('to-video'), cv = document.getElementById('to-canvas');
+  if(v.readyState >= 2 && v.videoWidth){
+    if(cv.width !== v.videoWidth){ cv.width = v.videoWidth; cv.height = v.videoHeight; }
+    const ctx = cv.getContext('2d');
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+    ctx.drawImage(v, 0, 0);
+    if(TO.lm && v.currentTime !== TO.lastT){
+      TO.lastT = v.currentTime;
+      try { TO.face = TO.lm.detectForVideo(v, performance.now()).faceLandmarks?.[0] || null; } catch(e){}
+    }
+    if(TO.face && !TO.before) toPaint(ctx, TO.face, cv.width, cv.height);
+  }
+  TO.raf = requestAnimationFrame(toLoop);
+}
+
+function toShade(tab){ const i = TO.pick[tab]; return i < 0 ? null : toShadeList(tab)[i]; }
+function toPath(ctx, lm, idx, W, H){ idx.forEach((k,i)=>{ const p=lm[k]; i ? ctx.lineTo(p.x*W,p.y*H) : ctx.moveTo(p.x*W,p.y*H); }); ctx.closePath(); }
+
+function toPaint(ctx, lm, W, H){
+  const faceW = Math.hypot((lm[454].x-lm[234].x)*W, (lm[454].y-lm[234].y)*H);
+  const soft = Math.max(1, faceW/180);
+
+  // Drape: a fabric cape under the chin, like a colour consultant's swatch
+  const d = toShade('drape');
+  if(d){
+    const chin = lm[152], cx = chin.x*W, cy = chin.y*H + faceW*0.10;
+    const sh = cy + faceW*0.06, wide = faceW*1.6;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx-wide, sh-faceW*0.05);
+    ctx.bezierCurveTo(cx-wide*0.45, sh-faceW*0.08, cx-faceW*0.3, cy+faceW*0.24, cx, cy+faceW*0.24);
+    ctx.bezierCurveTo(cx+faceW*0.3, cy+faceW*0.24, cx+wide*0.45, sh-faceW*0.08, cx+wide, sh-faceW*0.05);
+    ctx.lineTo(W*3, sh); ctx.lineTo(W*3, H*3); ctx.lineTo(-W*2, H*3); ctx.lineTo(-W*2, sh); ctx.closePath();
+    ctx.fillStyle = d.c; ctx.fill();
+    ctx.clip();
+    const g = ctx.createLinearGradient(0, sh, 0, H);
+    g.addColorStop(0,'rgba(255,255,255,0.12)'); g.addColorStop(0.6,'rgba(0,0,0,0)'); g.addColorStop(1,'rgba(0,0,0,0.14)');
+    ctx.fillStyle = g; ctx.fillRect(0, sh-faceW*0.1, W, H);
+    ctx.restore();
+  }
+
+  // Eyeshadow: lid up to just under the brow, soft edges
+  const e = toShade('shadow');
+  if(e){
+    ctx.save();
+    ctx.filter = `blur(${soft*3}px)`; ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.85*TO.amt.shadow;
+    ctx.fillStyle = e.c;
+    for(const eye of TO_EYES){
+      const lid = eye.lid.map(k=>lm[k]);
+      const brow = eye.brow.map(k=>lm[k]);
+      // top edge sits 55% of the way from lid to brow, so brows stay clean
+      const top = brow.map((b,i)=>{ const l = lid[Math.round(i*(lid.length-1)/(brow.length-1))]; return { x:l.x+(b.x-l.x)*0.55, y:l.y+(b.y-l.y)*0.55 }; });
+      ctx.beginPath();
+      lid.forEach((p,i)=> i ? ctx.lineTo(p.x*W,p.y*H) : ctx.moveTo(p.x*W,p.y*H));
+      top.slice().reverse().forEach(p=>ctx.lineTo(p.x*W,p.y*H));
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Blush: soft radial glow on the apples of the cheeks
+  const b = toShade('blush');
+  if(b){
+    ctx.save(); ctx.globalCompositeOperation = 'multiply';
+    for(const pts of TO_CHEEKS){
+      const x = pts.reduce((s,k)=>s+lm[k].x,0)/pts.length*W, y = pts.reduce((s,k)=>s+lm[k].y,0)/pts.length*H;
+      const rad = faceW*0.17;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      const [R,G,B] = toRGB(b.c), a = 0.6*TO.amt.blush;
+      g.addColorStop(0, `rgba(${R},${G},${B},${a})`); g.addColorStop(0.55, `rgba(${R},${G},${B},${a*0.5})`); g.addColorStop(1, `rgba(${R},${G},${B},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, rad*1.15, rad, 0, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Lips: outer lip shape minus the open mouth; colour multiplied in, then a little shine
+  const l = toShade('lips');
+  if(l){
+    ctx.save();
+    ctx.beginPath(); toPath(ctx, lm, TO_LIPS_OUT, W, H); toPath(ctx, lm, TO_LIPS_IN, W, H);
+    ctx.filter = `blur(${soft*1.2}px)`;
+    ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.9*TO.amt.lips;
+    ctx.fillStyle = l.c; ctx.fill('evenodd');
+    ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.6*TO.amt.lips; ctx.fill('evenodd');
+    ctx.globalCompositeOperation = 'color'; ctx.globalAlpha = 0.35*TO.amt.lips; ctx.fill('evenodd');
+    ctx.restore();
+  }
+}
+function toRGB(hex){ const n = parseInt(hex.slice(1),16); return [n>>16&255, n>>8&255, n&255]; }
+
+function toSnap(){
+  const cv = document.getElementById('to-canvas'); if(!cv || !cv.width) return;
+  const out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height;
+  const c = out.getContext('2d'); c.translate(out.width, 0); c.scale(-1, 1); c.drawImage(cv, 0, 0);
+  out.toBlob(blob=>{
+    const file = new File([blob], 'mimae-look.jpg', { type:'image/jpeg' });
+    if(navigator.canShare?.({ files:[file] })) navigator.share({ files:[file], title:'My MIMAE look' }).catch(()=>{});
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mimae-look.jpg'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 2000); }
+  }, 'image/jpeg', 0.92);
+}
+</script>
+
 </body>
 </html>
 <!-- ── Edit Profile modal ── -->
