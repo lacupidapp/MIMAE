@@ -11785,6 +11785,13 @@ document.addEventListener('DOMContentLoaded', ()=>setTimeout(refreshPhasePill, 0
 .cap-drape:active { transform:scale(0.98); border-color:#ec4899; }
 .cap-drape canvas { display:block; width:100%; height:auto; }
 .cap-drape-label { position:absolute; top:8px; left:8px; width:24px; height:24px; border-radius:50%; background:rgba(0,0,0,0.5); color:#fff; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+.cap-drape.mine { border-color:rgba(255,255,255,0.85); }
+.cap-drape.ai { border-color:#f6c7d8; }
+.cap-badges { position:absolute; left:8px; right:8px; bottom:8px; display:flex; gap:5px; flex-wrap:wrap; }
+.cap-badge { padding:4px 9px; border-radius:20px; font:500 10.5px 'DM Sans',sans-serif; letter-spacing:0.04em; background:rgba(20,5,13,0.6); color:#fff; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
+.cap-badge.ai { background:#f6c7d8; color:#3d1a2e; }
+.cap-verdict { font-size:13px; line-height:1.65; color:rgba(255,232,240,0.8); text-align:center; margin:0 4px 16px; }
+.cap-verdict b { color:#fff; font-weight:500; }
 .cap-cues { font-size:11.5px; color:rgba(255,255,255,0.55); line-height:1.7; text-align:center; margin-bottom:14px; }
 .cap-progress { height:3px; background:rgba(255,255,255,0.08); border-radius:3px; overflow:hidden; margin:0 auto 20px; max-width:260px; }
 .cap-progress div { height:100%; background:linear-gradient(90deg,#ec4899,#8b5cf6); transition:width .3s; }
@@ -12188,7 +12195,7 @@ function caRender(){
     html = `${back}${caSteps(0)}
       <div class="cap-eyebrow">korean personal colour ✦</div>
       <div class="cap-title">Find your season<br><em>like a colourist would</em></div>
-      <div class="cap-sub">We measure your skin, eyes and hair, ask four questions, then you compare colours on your own face — the same way a draping session works.</div>
+      <div class="cap-sub">We measure your skin, eyes and hair, ask four questions, then you compare colours on your own face, the way a draping session works. MIMAE double-checks every choice against your measurements, in case your eye picks the wrong side.</div>
       ${[['☀️','Daylight by a window','Face the window. No lamps, no harsh midday sun.'],
          ['🧴','Bare face, no filter','No makeup, glasses or coloured lenses. Turn off beauty mode.'],
          ['🎀','Hair back, plain top','Tie hair back from your face. Wear white or grey if you can.'],
@@ -12233,6 +12240,23 @@ function caRender(){
       <button class="cap-btn ghost" onclick="caPickDrape(-1)">I can't tell the difference</button>
       <div style="font-size:11px;color:rgba(255,255,255,0.35);text-align:center;margin-top:12px;">Tip: turn your screen brightness up and look at the skin, not the colour.</div>`;
   }
+  else if(s === 'verdict'){
+    const r = CA.round, v = CA.pending, ai = v.ai;
+    const L = i => 'AB'[i];
+    const head = v.i < 0 ? `MIMAE leans ${L(ai.pick)}` : 'A second opinion';
+    const text = v.i < 0
+      ? `You couldn’t tell, but ${escHTML(ai.reason)}, so <b>${L(ai.pick)}</b> should suit you a little better.`
+      : `You picked <b>${L(v.i)}</b>, but ${escHTML(ai.reason)}, which points to <b>${L(ai.pick)}</b>. Look once more at your skin and the shadow under your jaw.`;
+    html = `${back}${caSteps(2)}
+      <div class="cap-eyebrow">draping ${CA.roundIdx+1} of ${CA.roundTotal} · MIMAE’s check</div>
+      <div class="cap-q" style="margin-bottom:10px;">${head}</div>
+      <div class="cap-verdict">${text}</div>
+      <div class="cap-pair">${r.sides.map((sd,i)=>`<div class="cap-drape${i===v.i?' mine':''}${i===ai.pick?' ai':''}" onclick="caCommitDrape(${i}, ${i===ai.pick?'\'ai\'':'\'own\''})"><span class="cap-drape-label">${L(i)}</span><span id="cap-drape-${i}"></span><span class="cap-badges">${i===v.i?'<span class="cap-badge">You</span>':''}${i===ai.pick?'<span class="cap-badge ai">MIMAE</span>':''}</span></div>`).join('')}</div>
+      <button class="cap-btn" onclick="caCommitDrape(${ai.pick}, 'ai')">Go with ${L(ai.pick)}</button>
+      ${v.i >= 0 ? `<button class="cap-btn ghost" style="margin-top:10px;" onclick="caCommitDrape(${v.i}, 'own')">Keep ${L(v.i)}, I’m sure</button>`
+                 : `<button class="cap-btn ghost" style="margin-top:10px;" onclick="caCommitDrape(-1, 'own')">Skip this one</button>`}
+      <div style="font-size:11px;color:rgba(255,255,255,0.35);text-align:center;margin-top:12px;">Your eye and MIMAE both count. When you disagree, each counts a little less.</div>`;
+  }
   else if(s === 'error'){
     html = `${back}<div style="font-size:42px;text-align:center;margin:40px 0 12px;">🫧</div>
       <div class="cap-title" style="font-size:20px;">${escHTML(CA.error||'Something went wrong')}</div>
@@ -12241,7 +12265,7 @@ function caRender(){
       ${CA.photos.length?`<button class="cap-btn ghost" style="margin-top:10px;" onclick="caContinueWithout()">Continue anyway</button>`:''}`;
   }
   el.innerHTML = `<div class="cap-wrap">${html}</div>`;
-  if(s === 'drape') caPaintDrapes();
+  if(s === 'drape' || s === 'verdict') caPaintDrapes();
   document.getElementById('screen-colour').scrollTop = 0; window.scrollTo(0,0);
 }
 function caBack(){
@@ -12250,6 +12274,7 @@ function caBack(){
   if(s==='intro' || s==='error') return caExit();
   if(s==='paper'){ if(CA.paperIdx>0){ CA.paperIdx--; return caRender(); } CA.step='intro'; return caRender(); }
   if(s==='quiz'){ if(CA.qIdx>0){ CA.qIdx--; return caRender(); } CA.step='paper'; CA.paperIdx=CA.photos.length-1; return caRender(); }
+  if(s==='verdict'){ CA.step='drape'; CA.pending=null; return caRender(); }
   if(s==='drape'){ CA.step='quiz'; CA.qIdx=CA_QUIZ.length-1; return caRender(); }
   caExit();
 }
@@ -12316,7 +12341,7 @@ function caQuizEvidence(){
 function caCurrentAxes(){ return caAxes([...CA.evidence, ...caQuizEvidence(), ...CA.drapeEvidence]); }
 
 function caStartDraping(){
-  CA.drapeEvidence = []; CA.boosts = {};
+  CA.drapeEvidence = []; CA.boosts = {}; CA.picks = []; CA.review = [];
   CA.queue = ['metal','temp','value','chroma','final'];
   CA.roundIdx = 0; CA.roundTotal = CA.queue.length;
   caNextRound();
@@ -12346,20 +12371,56 @@ function caPaintDrapes(){
     slot.replaceWith(caDrawDrape(CA.drapeCanvas, CA.base, sd));
   });
 }
+// ══ MIMAE's second opinion on each drape ══
+// Uses only the photo measurements (skin, eyes, hair), never the person's own picks,
+// so it is an independent check on what their eye chose.
+const CA_AI_WHY = {
+  t:{ pos:'your skin measures golden and warm', neg:'your skin measures pink and cool' },
+  v:{ pos:'your skin and hair measure light', neg:'your skin and hair measure deep' },
+  c:{ pos:'there’s strong contrast between your skin, eyes and hair', neg:'your skin, eyes and hair blend softly together' },
+};
+function caAiJudge(r){
+  if(!CA.measures || !CA.measures.length) return null;
+  const P = caAxes(CA.evidence);
+  if(r.final){
+    const ranked = caRank(P), p = r.sides.map(sd=>(ranked.find(x=>x.key===sd.type)||{p:0}).p);
+    const diff = (p[0]-p[1])/((p[0]+p[1])||1), pick = diff >= 0 ? 0 : 1;
+    if(Math.abs(diff) < 0.2) return { pick:-1, conf:Math.abs(diff) };
+    return { pick, conf:Math.min(1,Math.abs(diff)), reason:`your measurements sit closer to ${SEASON_DATA[r.sides[pick].type].name}` };
+  }
+  const a = P[r.axis]; if(!a || a.weight < 0.3) return null;
+  const conf = Math.min(1, Math.abs(a.val)*1.6);
+  if(conf < 0.25) return { pick:-1, conf };
+  const pick = Math.sign(a.val) === Math.sign(r.sides[0].val) ? 0 : 1;
+  return { pick, conf, reason: CA_AI_WHY[r.axis][a.val > 0 ? 'pos' : 'neg'] };
+}
 function caPickDrape(i){
-  const r = CA.round;
-  CA.picks = CA.picks || [];
+  const ai = caAiJudge(CA.round);
+  CA.round.ai = ai;
+  if(!ai || ai.pick < 0) return caCommitDrape(i, 'own');
+  if(i === ai.pick){ showToast('MIMAE agrees'); return caCommitDrape(i, 'agree'); }
+  CA.pending = { i, ai }; CA.step = 'verdict'; caRender();
+}
+// how: 'agree' (you and MIMAE matched), 'own' (kept your pick over MIMAE's, or no AI read),
+//      'ai' (went with MIMAE's pick)
+function caCommitDrape(i, how){
+  const r = CA.round, ai = r.ai;
+  const overruled = how==='own' && ai && ai.pick >= 0 && i >= 0 && i !== ai.pick;
   CA.picks.push({ id:r.id, pick:i });
+  if(ai && ai.pick >= 0) CA.review.push({ id:r.id, agreed: how==='agree', went: how, overruled });
+  CA.pending = null;
+  // Kept your own pick against MIMAE: it still counts, but less
+  const mul = overruled ? 0.5 : 1;
   if(r.final){
     if(i >= 0){
       const win = r.sides[i].type, lose = r.sides[1-i].type;
-      CA.boosts[win] = (CA.boosts[win]||1)*2.6; CA.boosts[lose] = (CA.boosts[lose]||1)*0.55;
+      CA.boosts[win] = (CA.boosts[win]||1)*(overruled ? 1.6 : 2.6); CA.boosts[lose] = (CA.boosts[lose]||1)*(overruled ? 0.8 : 0.55);
     }
     // Close call between the top two after the final? add one tie-break against the third
     const ranked = caRank(caCurrentAxes(), CA.boosts);
-    if(r.id==='final' && !CA.queue.includes('tiebreak') && (i < 0 || ranked[1].p > ranked[0].p*0.7)){ CA.queue.push('tiebreak'); CA.roundTotal++; }
+    if(r.id==='final' && !CA.queue.includes('tiebreak') && (i < 0 || overruled || ranked[1].p > ranked[0].p*0.7)){ CA.queue.push('tiebreak'); CA.roundTotal++; }
   } else if(i >= 0){
-    CA.drapeEvidence.push({ axis:r.axis, val:r.sides[i].val, w:r.w, src:'drape' });
+    CA.drapeEvidence.push({ axis:r.axis, val:r.sides[i].val, w:r.w*mul, src:'drape' });
   }
   CA.roundIdx++; caNextRound();
 }
@@ -12374,6 +12435,8 @@ function caFinish(){
   let confidence = top.p >= 0.5 ? 'high' : top.p >= 0.3 ? 'medium' : 'low';
   if(confidence==='high' && (!hasWhite || !consistent || unsure >= 2)) confidence = 'medium';
   if(!CA.measures.length && confidence!=='low') confidence = 'medium';
+  const review = CA.review || [], overruled = review.filter(x=>x.overruled).length;
+  if(overruled >= 2) confidence = confidence==='high' ? 'medium' : 'low';
   const res = {
     seasonKey: top.key, runnerUp: second.key, confidence, method:'draping',
     probs: ranked.slice(0,3).map(x=>({ key:x.key, p:Math.round(x.p*100)/100 })),
@@ -12381,6 +12444,7 @@ function caFinish(){
     measured: CA.base ? { skin:{ L:+CA.base.skin.L.toFixed(1), a:+CA.base.skin.a.toFixed(1), b:+CA.base.skin.b.toFixed(1) },
       eyeL: CA.base.eye ? +CA.base.eye.L.toFixed(1) : null, hairL: CA.base.hair ? +CA.base.hair.L.toFixed(1) : null } : null,
     whiteRef: hasWhite, photos: CA.photos.length, consistent, unsure,
+    aiChecked: review.length, aiAgreed: review.filter(x=>x.agreed).length, aiOverruled: overruled,
     date: new Date().toISOString(),
   };
   S.colourResult = res; saveState();
@@ -12406,11 +12470,13 @@ function caAnalysisCard(key){
   if(!r.whiteRef) tips.push('add white paper next to your face');
   if(r.consistent === false) tips.push('face the window straight on so both cheeks are evenly lit, and keep the same light across photos');
   if((r.unsure||0) >= 2) tips.push('try draping with your screen brightness up');
+  if((r.aiOverruled||0) >= 2) tips.push('redo the draping in daylight, since you and MIMAE disagreed a few times');
   return `<div class="cw-analysis">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
       <span class="cw-conf" style="${confStyle}">${confText}</span>
       ${run ? `<span style="font-size:11px;color:#9a8a94;">close to <b style="color:#3a2a35;">${escHTML(run.name)}</b></span>` : ''}
     </div>
+    ${r.aiChecked ? `<div style="font-size:12px;color:#7a6872;line-height:1.6;margin-top:10px;">MIMAE checked your draping against your photo measurements and <b style="color:#3a2a35;">agreed on ${r.aiAgreed} of ${r.aiChecked}</b> choices${r.aiOverruled ? `. ${r.aiOverruled>1 ? `You kept your own pick ${r.aiOverruled} times, so those counted` : 'You kept your own pick once, so that one counted'} a little less` : ''}.</div>` : ''}
     ${axis('Warm','Cool',r.axes.t)}${axis('Light','Deep',r.axes.v)}${axis('Clear','Soft',r.axes.c)}${axis('High contrast','Low',r.axes.k)}
     ${tips.length ? `<div style="font-size:11px;color:#9a8a94;margin-top:10px;line-height:1.5;">To improve accuracy: ${tips.join(', ')}.</div>` : ''}
     <div style="font-size:12px;font-weight:700;color:#3a2a35;margin-top:14px;">Does this feel right?</div>
@@ -13463,6 +13529,9 @@ button > [class^=ic-] { vertical-align:-0.2em; }
 #tryon .to-sw.avoid i { box-shadow:inset 0 0 0 1px rgba(0,0,0,0.06); }
 #tryon .to-slider { display:flex; align-items:center; gap:12px; padding:4px 20px 2px; font-size:11px; color:#9a7d8a; }
 #tryon .to-slider input { flex:1; accent-color:#3d1a2e; }
+#tryon .to-fins { display:flex; justify-content:center; gap:6px; padding:10px 20px 4px; }
+#tryon .to-fin { padding:6px 13px; border-radius:20px; border:1px solid rgba(61,26,46,0.16); background:none; color:#6b4a5a; font:400 12px 'DM Sans',sans-serif; cursor:pointer; }
+#tryon .to-fin.on { background:#3d1a2e; border-color:#3d1a2e; color:#fff; }
 #tryon .to-look { margin:4px 20px 0; width:calc(100% - 40px); padding:13px; border:none; border-radius:16px; background:#3d1a2e; color:#fff; font:500 13px 'DM Sans',sans-serif; cursor:pointer; }
 .ca-tryon-card { display:flex; align-items:center; gap:14px; width:100%; margin:18px 0 6px; padding:16px 18px; border-radius:20px; border:1px solid rgba(255,232,240,0.18); background:rgba(255,255,255,0.07); color:#fff; text-align:left; cursor:pointer; font-family:'DM Sans',sans-serif; }
 .ca-tryon-card .dots { display:flex; flex-shrink:0; }
@@ -13518,7 +13587,7 @@ async function toLoadLandmarker(){
 async function openTryOn(tab){
   if(document.getElementById('tryon')) return;
   const { name } = toPalette();
-  TO = { tab: tab || 'lips', pick:{ lips:0, blush:-1, shadow:-1, drape:-1 }, amt:{ lips:0.55, blush:0.45, shadow:0.5, drape:1 }, before:false, raf:0, stream:null, lm:null, lastT:-1 };
+  TO = { tab: tab || 'lips', pick:{ lips:0, blush:-1, shadow:-1, drape:-1 }, amt:{ lips:0.7, blush:0.45, shadow:0.5, drape:1 }, finish:'satin', before:false, raf:0, stream:null, lm:null, lastT:-1 };
   const el = document.createElement('div'); el.id = 'tryon';
   el.innerHTML = `
     <div class="to-stage">
@@ -13587,7 +13656,8 @@ function toPanel(){
   } else {
     row = `<div class="to-k"><span>${label}</span></div>
       <div class="to-row"><button class="to-sw off${pick<0?' on':''}" onclick="toPick(-1)"><i></i>None</button>${list.map(sw).join('')}</div>
-      <div class="to-slider">Sheer<input type="range" min="10" max="100" value="${Math.round(TO.amt[TO.tab]*100)}" oninput="TO.amt[TO.tab]=this.value/100">Bold</div>`;
+      <div class="to-slider">Sheer<input type="range" min="10" max="100" value="${Math.round(TO.amt[TO.tab]*100)}" oninput="TO.amt[TO.tab]=this.value/100">Bold</div>
+      ${TO.tab==='lips' ? `<div class="to-fins">${['matte','satin','gloss','shimmer'].map(f=>`<button class="to-fin${TO.finish===f?' on':''}" onclick="TO.finish='${f}';toPanel()">${f[0].toUpperCase()+f.slice(1)}</button>`).join('')}</div>` : ''}`;
   }
   document.getElementById('to-panel').innerHTML = `
     <div class="to-tabs">${tabs.map(([k,l])=>`<button class="to-tab${TO.tab===k?' on':''}" onclick="TO.tab='${k}';toPanel()">${l}</button>`).join('')}</div>
@@ -13614,12 +13684,12 @@ function toLoop(){
   const v = document.getElementById('to-video'), cv = document.getElementById('to-canvas');
   if(v.readyState >= 2 && v.videoWidth){
     if(cv.width !== v.videoWidth){ cv.width = v.videoWidth; cv.height = v.videoHeight; }
-    const ctx = cv.getContext('2d');
+    const ctx = cv.getContext('2d', { willReadFrequently:true });
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
     ctx.drawImage(v, 0, 0);
     if(TO.lm && v.currentTime !== TO.lastT){
       TO.lastT = v.currentTime;
-      try { TO.face = TO.lm.detectForVideo(v, performance.now()).faceLandmarks?.[0] || null; } catch(e){}
+      try { const raw = TO.lm.detectForVideo(v, performance.now()).faceLandmarks?.[0]; TO.face = raw ? toSmooth(raw, performance.now()) : (TO.f = null); } catch(e){}
     }
     if(TO.face && !TO.before) toPaint(ctx, TO.face, cv.width, cv.height);
   }
@@ -13628,6 +13698,88 @@ function toLoop(){
 
 function toShade(tab){ const i = TO.pick[tab]; return i < 0 ? null : toShadeList(tab)[i]; }
 function toPath(ctx, lm, idx, W, H){ idx.forEach((k,i)=>{ const p=lm[k]; i ? ctx.lineTo(p.x*W,p.y*H) : ctx.moveTo(p.x*W,p.y*H); }); ctx.closePath(); }
+
+// Smooth the face mesh between frames (One Euro filter): steady when still, quick when moving
+function toSmooth(raw, t){
+  if(!TO.f || TO.f.length !== raw.length){ TO.f = raw.map(p=>({ x:p.x, y:p.y, dx:0, dy:0 })); TO.ft = t; return TO.f; }
+  const dt = Math.max(0.008, (t - TO.ft)/1000); TO.ft = t;
+  const al = cut => 1/(1 + 1/(2*Math.PI*cut*dt));
+  const aD = al(1.0);
+  for(let i=0;i<raw.length;i++){
+    const f = TO.f[i], r = raw[i];
+    f.dx += aD*((r.x-f.x)/dt - f.dx); f.dy += aD*((r.y-f.y)/dt - f.dy);
+    const a = al(1.2 + 10*Math.hypot(f.dx, f.dy));
+    f.x += a*(r.x-f.x); f.y += a*(r.y-f.y);
+  }
+  return TO.f;
+}
+// Closed curve through points (midpoint quadratic smoothing) so edges follow the lips, not straight segments
+function toCurve(ctx, pts){
+  const n = pts.length, mid = (p,q)=>[(p[0]+q[0])/2,(p[1]+q[1])/2];
+  let m = mid(pts[n-1], pts[0]); ctx.moveTo(m[0], m[1]);
+  for(let i=0;i<n;i++){ const p = pts[i], q = pts[(i+1)%n], mm = mid(p,q); ctx.quadraticCurveTo(p[0], p[1], mm[0], mm[1]); }
+  ctx.closePath();
+}
+function toYCC([r,g,b]){ return [0.299*r+0.587*g+0.114*b, 128-0.168736*r-0.331264*g+0.5*b, 128+0.5*r-0.418688*g-0.081312*b]; }
+// Room light: average skin brightness and colour cast from both cheeks, refreshed every few frames
+function toLight(ctx, lm, W, H){
+  TO.lf = (TO.lf||0) + 1; if(TO.light && TO.lf % 8) return TO.light;
+  let Y=0, Cb=0, Cr=0, n=0;
+  for(const k of [50,280,151]){
+    const x = Math.round(lm[k].x*W)-4, y = Math.round(lm[k].y*H)-4;
+    if(x<0||y<0||x+8>W||y+8>H) continue;
+    const d = ctx.getImageData(x,y,8,8).data;
+    for(let i=0;i<d.length;i+=4){ const c = toYCC([d[i],d[i+1],d[i+2]]); Y+=c[0]; Cb+=c[1]; Cr+=c[2]; n++; }
+  }
+  if(n) TO.light = { Y:Y/n, Cb:Cb/n, Cr:Cr/n };
+  return TO.light || { Y:175, Cb:115, Cr:145 };
+}
+
+// Lips: recolour each pixel but keep the lip's own light and texture (creases, shadows, shine),
+// which is what makes try-on look like real lipstick rather than a sticker.
+function toLips(ctx, lm, W, H, shade, amt, finish, faceW){
+  const outer = TO_LIPS_OUT.map(k=>[lm[k].x*W, lm[k].y*H]), inner = TO_LIPS_IN.map(k=>[lm[k].x*W, lm[k].y*H]);
+  const pad = Math.ceil(faceW*0.03);
+  const x0 = Math.max(0, Math.floor(Math.min(...outer.map(p=>p[0])))-pad), y0 = Math.max(0, Math.floor(Math.min(...outer.map(p=>p[1])))-pad);
+  const x1 = Math.min(W, Math.ceil(Math.max(...outer.map(p=>p[0])))+pad), y1 = Math.min(H, Math.ceil(Math.max(...outer.map(p=>p[1])))+pad);
+  const bw = x1-x0, bh = y1-y0; if(bw < 8 || bh < 4) return;
+  const mc = TO.maskC || (TO.maskC = document.createElement('canvas'));
+  mc.width = bw; mc.height = bh;
+  const m = mc.getContext('2d', { willReadFrequently:true });
+  m.clearRect(0,0,bw,bh); m.filter = `blur(${Math.max(0.8, faceW/260)}px)`;
+  m.translate(-x0,-y0); m.beginPath(); toCurve(m, outer); toCurve(m, inner);
+  m.fillStyle = '#fff'; m.fill('evenodd'); m.setTransform(1,0,0,1,0,0);
+  const md = m.getImageData(0,0,bw,bh).data;
+  const img = ctx.getImageData(x0,y0,bw,bh), d = img.data;
+  // average lip brightness, so we keep only the variation around it
+  let sY=0, sw=0;
+  for(let i=0;i<d.length;i+=4){ const w = md[i+3]; if(w>128){ sY += (0.299*d[i]+0.587*d[i+1]+0.114*d[i+2])*w; sw += w; } }
+  if(!sw) return;
+  const meanY = sY/sw;
+  // match the lipstick to the room: dim light darkens it, warm light warms it
+  const L = toLight(ctx, lm, W, H);
+  let [tY, tCb, tCr] = toYCC(toRGB(shade.c));
+  tY *= Math.max(0.5, Math.min(1.15, L.Y/178));
+  tCb += (L.Cb-118)*0.35; tCr += (L.Cr-146)*0.25;
+  const tex = finish==='matte' ? 0.55 : 0.9;
+  const seed = Math.floor(performance.now()/90);
+  for(let i=0, px=0; i<d.length; i+=4, px++){
+    const a = md[i+3]/255*amt; if(a < 0.01) continue;
+    const r=d[i], g=d[i+1], b=d[i+2];
+    const dy = 0.299*r+0.587*g+0.114*b - meanY;
+    let nY = tY + dy*tex;
+    if(finish==='matte' && dy>0) nY = tY + dy*0.3;
+    else if(finish==='satin' && dy>16) nY += (dy-16)*0.7;
+    else if(finish==='gloss'){ if(dy>8) nY += (dy-8)*2.2; nY += 4; }
+    else if(finish==='shimmer'){ if(dy>10) nY += (dy-10)*1.2; const h = Math.sin(px*12.9898 + seed*78.233)*43758.5453; if(h-Math.floor(h) > 0.985) nY += 70; }
+    // highlights on gloss lose some colour, like light bouncing off a wet surface
+    const sat = (finish==='gloss' && dy>14) ? Math.max(0.35, 1-(dy-14)/50) : 1;
+    const cb = 128+(tCb-128)*sat, cr = 128+(tCr-128)*sat;
+    const R = nY + 1.402*(cr-128), G = nY - 0.344136*(cb-128) - 0.714136*(cr-128), B = nY + 1.772*(cb-128);
+    d[i] = r + (R-r)*a; d[i+1] = g + (G-g)*a; d[i+2] = b + (B-b)*a;
+  }
+  ctx.putImageData(img, x0, y0);
+}
 
 function toPaint(ctx, lm, W, H){
   const faceW = Math.hypot((lm[454].x-lm[234].x)*W, (lm[454].y-lm[234].y)*H);
@@ -13652,52 +13804,47 @@ function toPaint(ctx, lm, W, H){
     ctx.restore();
   }
 
-  // Eyeshadow: lid up to just under the brow, soft edges
+  // Eyeshadow: strongest at the lash line, fading up towards the brow
   const e = toShade('shadow');
   if(e){
+    const [R,G,B] = toRGB(e.c), a = TO.amt.shadow;
     ctx.save();
-    ctx.filter = `blur(${soft*3}px)`; ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.85*TO.amt.shadow;
-    ctx.fillStyle = e.c;
+    ctx.filter = `blur(${soft*2.5}px)`; ctx.globalCompositeOperation = 'multiply';
     for(const eye of TO_EYES){
-      const lid = eye.lid.map(k=>lm[k]);
-      const brow = eye.brow.map(k=>lm[k]);
-      // top edge sits 55% of the way from lid to brow, so brows stay clean
-      const top = brow.map((b,i)=>{ const l = lid[Math.round(i*(lid.length-1)/(brow.length-1))]; return { x:l.x+(b.x-l.x)*0.55, y:l.y+(b.y-l.y)*0.55 }; });
-      ctx.beginPath();
-      lid.forEach((p,i)=> i ? ctx.lineTo(p.x*W,p.y*H) : ctx.moveTo(p.x*W,p.y*H));
-      top.slice().reverse().forEach(p=>ctx.lineTo(p.x*W,p.y*H));
-      ctx.closePath(); ctx.fill();
+      const lid = eye.lid.map(k=>lm[k]), brow = eye.brow.map(k=>lm[k]);
+      const top = brow.map((b,i)=>{ const l = lid[Math.round(i*(lid.length-1)/(brow.length-1))]; return { x:l.x+(b.x-l.x)*0.6, y:l.y+(b.y-l.y)*0.6 }; });
+      const pts = [...lid, ...top.slice().reverse()].map(p=>[p.x*W, p.y*H]);
+      const lidY = lid.reduce((s,p)=>s+p.y,0)/lid.length*H, topY = top.reduce((s,p)=>s+p.y,0)/top.length*H;
+      const g = ctx.createLinearGradient(0, lidY, 0, topY);
+      g.addColorStop(0, `rgba(${R},${G},${B},${0.85*a})`); g.addColorStop(0.55, `rgba(${R},${G},${B},${0.5*a})`); g.addColorStop(1, `rgba(${R},${G},${B},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); toCurve(ctx, pts); ctx.fill();
     }
     ctx.restore();
   }
 
-  // Blush: soft radial glow on the apples of the cheeks
+  // Blush: swept along the cheekbone towards the temple, multiplied in then lifted with soft-light
   const b = toShade('blush');
   if(b){
-    ctx.save(); ctx.globalCompositeOperation = 'multiply';
-    for(const pts of TO_CHEEKS){
+    const [R,G,B] = toRGB(b.c), a = TO.amt.blush;
+    TO_CHEEKS.forEach((pts, side)=>{
       const x = pts.reduce((s,k)=>s+lm[k].x,0)/pts.length*W, y = pts.reduce((s,k)=>s+lm[k].y,0)/pts.length*H;
-      const rad = faceW*0.17;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
-      const [R,G,B] = toRGB(b.c), a = 0.6*TO.amt.blush;
-      g.addColorStop(0, `rgba(${R},${G},${B},${a})`); g.addColorStop(0.55, `rgba(${R},${G},${B},${a*0.5})`); g.addColorStop(1, `rgba(${R},${G},${B},0)`);
-      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, rad*1.15, rad, 0, 0, Math.PI*2); ctx.fill();
-    }
-    ctx.restore();
+      const ear = lm[side ? 454 : 234], ang = Math.atan2(ear.y*H - y, ear.x*W - x) - (side ? -0.35 : 0.35);
+      const cx = x + Math.cos(ang)*faceW*0.04, cy = y + Math.sin(ang)*faceW*0.04 - faceW*0.015;
+      const rad = faceW*0.15;
+      for(const [mode, k] of [['multiply',0.55],['soft-light',0.5]]){
+        ctx.save(); ctx.globalCompositeOperation = mode;
+        ctx.translate(cx, cy); ctx.rotate(ang); ctx.scale(1.45, 1);
+        const g = ctx.createRadialGradient(0,0,0, 0,0,rad);
+        g.addColorStop(0, `rgba(${R},${G},${B},${k*a})`); g.addColorStop(0.5, `rgba(${R},${G},${B},${k*a*0.55})`); g.addColorStop(1, `rgba(${R},${G},${B},0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,0,rad,0,Math.PI*2); ctx.fill();
+        ctx.restore();
+      }
+    });
   }
 
-  // Lips: outer lip shape minus the open mouth; colour multiplied in, then a little shine
+  // Lips last, straight onto the pixels
   const l = toShade('lips');
-  if(l){
-    ctx.save();
-    ctx.beginPath(); toPath(ctx, lm, TO_LIPS_OUT, W, H); toPath(ctx, lm, TO_LIPS_IN, W, H);
-    ctx.filter = `blur(${soft*1.2}px)`;
-    ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.9*TO.amt.lips;
-    ctx.fillStyle = l.c; ctx.fill('evenodd');
-    ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.6*TO.amt.lips; ctx.fill('evenodd');
-    ctx.globalCompositeOperation = 'color'; ctx.globalAlpha = 0.35*TO.amt.lips; ctx.fill('evenodd');
-    ctx.restore();
-  }
+  if(l) toLips(ctx, lm, W, H, l, TO.amt.lips, TO.finish, faceW);
 }
 function toRGB(hex){ const n = parseInt(hex.slice(1),16); return [n>>16&255, n>>8&255, n&255]; }
 
