@@ -9381,7 +9381,7 @@ function spinColourWheel(){
   setTimeout(()=>svg.classList.remove('cw-spin'), 1450);
 }
 
-function hasColourAccess(){ return !!(S.isPro || S.colourUnlocked); }
+function hasColourAccess(){ return !!(S.isPro || S.colourUnlocked || S.demo); }
 
 function renderColourResult(r){
   colourShowSection('colour-results');
@@ -9417,6 +9417,7 @@ function renderColourResult(r){
     <div class="cw-korean">${escHTML(r.korean||'')}</div>
     <div class="cw-keywords">${keywords.map(k=>`<span>${k}</span>`).join('')}</div>
     <button class="ca-tryon-card" onclick="openTryOn('drape')"><span class="dots">${r.lips.slice(0,2).map(m=>`<i style="background:${m.c}"></i>`).join('')}${r.best.slice(0,2).map(c=>`<i style="background:${c}"></i>`).join('')}</span><span><b>See it on you</b>Live try-on · lips, blush, eyes, colours</span><em>→</em></button>
+    <button class="ca-tryon-card ca-bot-card" onclick="openMimaeBot()"><span class="bot-dot" style="background:${r.gradient}">M</span><span><b>Ask MIMAE</b>Why this tone? Why not another? Shades to buy</span><em>→</em></button>
 
     ${locked ? `<p class="cw-desc">${escHTML(r.desc)}</p>
     <div class="cw-lock-card">
@@ -10687,7 +10688,7 @@ async function loadProfile(userId){
     }
   }
   // Not signed in: Pro can only come from a real subscription, so clear any old local flag.
-  if(!hadSession && S.isPro) applyProStatus(false);
+  if(!hadSession && S.isPro && !S.demo) applyProStatus(false);
   // Fallback: local storage (demo / offline)
   const user = localStorage.getItem('cupid_user');
   if(user){
@@ -10940,9 +10941,30 @@ function closeViewProfile() {
 function skipToDemo(){
   const demoUser = { displayName: 'Demo', username: 'demouser', avatar: null, phone: '' };
   window.CUPID_USER = demoUser;
+  // Demo unlocks every paid feature so people can try the whole app
+  S.demo = true; S.colourUnlocked = true; S.paletteUnlocked = true;
+  applyProStatus(true);
   updateProfileHeader(demoUser);
   showScreen('discover');
+  showToast('Demo: all Pro features unlocked');
 }
+
+// ── Demo journal: sample pages kept on this device only ──
+function jDemoLoad(){
+  try { const j = JSON.parse(localStorage.getItem('mimae_demo_journal')||'null'); if(Array.isArray(j)) return j; } catch(e){}
+  const day = n => { const d = new Date(); d.setDate(d.getDate()-n); return mxISO(d); };
+  const seed = [
+    { n:0, mood:'calm', phase:'🌿 Follicular', rating:4, skin_tags:['Glowing','Hydrated'], products:['Hyaluronic serum'], note:'Slow morning, long walk, finally drank enough water. Skin feels bouncy.' },
+    { n:1, mood:'happy', phase:'🌿 Follicular', rating:4, skin_tags:['Clear'], products:['Hyaluronic serum','SPF 50'], note:'Coffee with my best friend. Laughed so much my face hurt.' },
+    { n:3, mood:'tired', phase:'🌿 Follicular', rating:3, skin_tags:['Dull'], products:[], note:'Did not sleep well. Skipped my evening routine, will be kinder to myself tomorrow.' },
+    { n:6, mood:'emotional', phase:'🌙 Period', rating:2, skin_tags:['Breakout','Oily'], products:['Salicylic cleanser'], note:'Cramps all afternoon. Hot water bottle and a film.' },
+    { n:9, mood:'irritable', phase:'🌸 Luteal', rating:2, skin_tags:['Breakout'], products:['Salicylic cleanser'], note:'Chin breakout again, always this week.' },
+    { n:12, mood:'stressed', phase:'🌸 Luteal', rating:3, skin_tags:['Oily'], products:['Hyaluronic serum'], note:'Deadline day. Proud I still made time for a face mask.' },
+    { n:16, mood:'happy', phase:'☀️ Ovulation', rating:5, skin_tags:['Glowing','Clear'], products:['Hyaluronic serum','SPF 50'], note:'Best skin of the month. Wore the coral lipstick out to dinner.' },
+  ];
+  return seed.map((e,i)=>({ id:'demo-'+i, taken_on:day(e.n), prompt:jPrompt(day(e.n)), ...e }));
+}
+function jDemoSave(list){ try { localStorage.setItem('mimae_demo_journal', JSON.stringify(list.map(e=>({ ...e, photo_url: e.photo_url && e.photo_url.startsWith('blob:') ? null : e.photo_url })))); } catch(e){} }
 
 function showLoginError(msg){
   showToast(msg);
@@ -10956,6 +10978,7 @@ async function signOut(){
   window.CUPID_USER = null;
   window._supabaseUserId = null;
   _cycleSynced = null;
+  if(S.demo){ S.demo = false; S.colourUnlocked = false; S.paletteUnlocked = false; localStorage.removeItem('mimae_demo_journal'); }
   applyProStatus(false);
   DISCOVER_POSTS.forEach(p=>{ p.liked=false; p.saved=false; });
   window._likedPosts = null; S.likedAt = {};
@@ -11483,6 +11506,7 @@ function jShowcase(){
 async function renderJournalTab(grid){
   grid.style.columns = 'unset';
   if(!S.isPro){ grid.innerHTML = jShowcase(); return; }
+  if(S.demo){ window._journal = jDemoLoad().sort((a,b)=>b.taken_on.localeCompare(a.taken_on)); grid.innerHTML = jJournalHTML(window._journal); return; }
   if(!window._feedLive || !(await vAuthToken())){ grid.innerHTML = gridMsg('Sign in to open your private journal'); return; }
   grid.innerHTML = gridMsg('Opening your journal…');
   try { window._journal = (await api('/journal')).entries; } catch(e){ grid.innerHTML = gridMsg(e.message); return; }
@@ -11629,6 +11653,12 @@ async function saveJournalEntry(){
   const note = document.getElementById('j-note').value.trim();
   if(!window._jFile && !note && !d.mood && !d.tags.length){ showToast('Pick a mood or write a few words'); return; }
   const btn = document.getElementById('j-save'); if(btn.disabled) return; btn.disabled = true; btn.textContent = 'Saving…';
+  if(S.demo){
+    const m = _journalMetaFor(d.date), list = jDemoLoad();
+    list.push({ id:'demo-'+Date.now(), taken_on:d.date, prompt: note ? jPrompt(d.date) : null, note, mood:d.mood, rating:d.rating, skin_tags:d.tags, products:d.products,
+      cycle_day:m.cycle_day||null, phase:m.phase||null, photo_url: window._jFile ? URL.createObjectURL(window._jFile) : null });
+    jDemoSave(list); closeSheet('v-journal-sheet'); showToast('Saved to your journal'); renderProfileGrid(); return;
+  }
   const form = new FormData();
   if(window._jFile) form.append('photo', window._jFile);
   if(note){ form.append('note', note); form.append('prompt', jPrompt(d.date)); }
@@ -11664,6 +11694,7 @@ function openJournalEntry(i){
 }
 async function deleteJournalEntry(id){
   if(!confirm('Delete this journal page? This can\'t be undone.')) return;
+  if(S.demo){ jDemoSave(jDemoLoad().filter(e=>e.id!==id)); closeSheet('v-jentry-sheet'); renderProfileGrid(); showToast('Page deleted'); return; }
   try { await api('/journal/'+id, { method:'DELETE' }); closeSheet('v-jentry-sheet'); renderProfileGrid(); showToast('Page deleted'); }
   catch(e){ showToast(e.message); }
 }
@@ -12070,26 +12101,77 @@ function caPhotoEvidence(m){
 }
 
 const CA_QUIZ = [
-  { id:'sun', q:'How does your skin react to the sun?', opts:[
-    { t:'Burns easily, rarely tans', ev:[['t',-0.6],['v',+0.2]] },
-    { t:'Burns first, then tans', ev:[['t',0]] },
-    { t:'Tans easily to a golden colour', ev:[['t',+0.6]] },
-    { t:'Rarely burns, tans deeply', ev:[['t',+0.3],['v',-0.4]] } ] },
+  { id:'veins', q:'What colour are the veins on your inner wrist?', sub:'Look in daylight, not under a lamp', opts:[
+    { t:'Mostly green or olive', small:'(warm — yellow-toned skin makes blue veins look green)', ev:[['t',+0.6]] },
+    { t:'Mostly blue or purple', small:'(cool — pink-toned skin lets the blue show through)', ev:[['t',-0.6]] },
+    { t:'A mix of green and blue', small:'(neutral — could go either way)', ev:[['t',0]] } ] },
   { id:'metal', q:'Which makes your skin look better?', sub:'Hold gold and silver jewellery (or foil) under your chin in daylight', opts:[
-    { t:'Gold ✦', small:'skin looks warm and glowy', ev:[['t',+0.8]] },
-    { t:'Silver ✦', small:'skin looks clearer and brighter', ev:[['t',-0.8]] },
-    { t:'Both / can\'t tell', ev:[['t',0]] } ] },
+    { t:'Gold', small:'(skin looks warm, glowy and alive)', ev:[['t',+0.8]] },
+    { t:'Silver', small:'(skin looks clearer, brighter and more even)', ev:[['t',-0.8]] },
+    { t:'Both look about the same', small:'(neutral undertone)', ev:[['t',0]] } ] },
+  { id:'white', q:'Which white looks better next to your face?', opts:[
+    { t:'Soft ivory or cream', small:'(warm white with a hint of yellow, like milk tea)', ev:[['t',+0.5],['c',-0.2]] },
+    { t:'Pure bright white', small:'(crisp, cool white, like printer paper)', ev:[['t',-0.5],['c',+0.3]] },
+    { t:'Off-white or oatmeal', small:'(soft and slightly greyish)', ev:[['c',-0.5]] } ] },
+  { id:'sun', q:'How does your skin react to the sun?', opts:[
+    { t:'Burns easily, rarely tans', small:'(often fair with a pink or cool undertone)', ev:[['t',-0.5],['v',+0.3]] },
+    { t:'Burns first, then tans', small:'(neutral, in between)', ev:[['t',0]] },
+    { t:'Tans easily to a golden colour', small:'(warm, golden undertone)', ev:[['t',+0.6]] },
+    { t:'Rarely burns, tans deeply', small:'(deeper skin; undertone can be warm or cool)', ev:[['v',-0.5]] } ] },
+  { id:'eyes', q:'Your eyes up close, in daylight', opts:[
+    { t:'Very dark brown or black', small:'(sharp, crisp edge between iris and white)', ev:[['k',+0.6],['v',-0.3],['c',+0.3]] },
+    { t:'Warm brown with gold or amber flecks', small:'(light catches yellow or orange tones)', ev:[['t',+0.4]] },
+    { t:'Soft brown or hazel', small:'(the iris edge blurs gently into the white)', ev:[['c',-0.5],['k',-0.3]] },
+    { t:'Grey, blue or brown with a grey ring', small:'(cool, smoky tones)', ev:[['t',-0.5]] } ] },
   { id:'hair', q:'What is your natural (undyed) hair colour?', opts:[
-    { t:'Jet black', ev:[['v',-0.6],['k',+0.5]] },
-    { t:'Dark brown', ev:[['v',-0.3],['k',+0.2]] },
-    { t:'Medium or soft brown', ev:[['v',+0.3],['k',-0.3]] },
-    { t:'Light brown or blonde', ev:[['v',+0.7],['k',-0.4]] } ] },
+    { t:'Jet black', small:'(blue-black, no brown in sunlight)', ev:[['v',-0.6],['k',+0.5]] },
+    { t:'Dark brown', small:'(looks almost black indoors, brown in the sun)', ev:[['v',-0.3],['k',+0.2]] },
+    { t:'Medium or soft brown', small:'(clearly brown, often ashy or muted)', ev:[['v',+0.3],['k',-0.3]] },
+    { t:'Light brown or blonde', small:'(light, sometimes golden)', ev:[['v',+0.7],['k',-0.4]] } ] },
+  { id:'flush', q:'Without makeup, your lips and cheeks look…', opts:[
+    { t:'Peachy or coral', small:'(warm, orange-pink, like apricot)', ev:[['t',+0.5]] },
+    { t:'Rosy or pink', small:'(cool, blue-pink, like raspberry)', ev:[['t',-0.5]] },
+    { t:'Pale, with little colour', small:'(soft and light)', ev:[['v',+0.4],['c',-0.3]] },
+    { t:'Deep berry or brownish rose', small:'(rich and dark)', ev:[['v',-0.4]] } ] },
+  { id:'contrast', q:'Look at a black-and-white photo of yourself. Your hair against your skin is…', opts:[
+    { t:'Very different', small:'(high contrast: dark hair on light skin)', ev:[['k',+0.8],['c',+0.3]] },
+    { t:'Somewhat different', small:'(medium contrast)', ev:[['k',0]] },
+    { t:'Very similar', small:'(low contrast: hair and skin blend together)', ev:[['k',-0.8],['c',-0.3]] } ] },
   { id:'compliments', q:'You get the most compliments when you wear…', opts:[
-    { t:'Soft pastels', small:'baby pink, sky blue, cream', ev:[['v',+0.7],['c',-0.2]] },
-    { t:'Bright, vivid colours', small:'hot pink, cobalt, coral', ev:[['c',+0.8]] },
-    { t:'Muted or earthy tones', small:'beige, khaki, dusty rose', ev:[['c',-0.8]] },
-    { t:'Black and white', small:'sharp contrast', ev:[['k',+0.8],['c',+0.3]] } ] },
+    { t:'Soft pastels', small:'(light and airy, like baby pink, sky blue, cream)', ev:[['v',+0.7],['c',-0.2]] },
+    { t:'Bright, vivid colours', small:'(pure and saturated, like hot pink, cobalt, tomato red)', ev:[['c',+0.8]] },
+    { t:'Muted, earthy tones', small:'(dusty and greyish, like khaki, dusty rose, sage)', ev:[['c',-0.8]] },
+    { t:'Deep, rich colours', small:'(dark and intense, like burgundy, emerald, navy)', ev:[['v',-0.7]] } ] },
+  { id:'dark', q:'Which dark colour suits you best?', opts:[
+    { t:'Pure black', small:'(dramatic, sharp, no softness)', ev:[['k',+0.6],['t',-0.2],['c',+0.3]] },
+    { t:'Chocolate or espresso brown', small:'(warm and soft)', ev:[['t',+0.4],['k',-0.2]] },
+    { t:'Navy or charcoal grey', small:'(cool and softer than black)', ev:[['t',-0.3],['c',-0.2]] } ] },
 ];
+
+// Korean labels (퍼스널컬러) and the names other charts use for the same tone
+const CA_KO = {
+  'spring-light':'봄 웜 라이트', 'spring-bright':'봄 웜 브라이트', 'spring-true':'봄 웜 트루',
+  'summer-light':'여름 쿨 라이트', 'summer-muted':'여름 쿨 뮤트', 'summer-true':'여름 쿨 트루',
+  'autumn-muted':'가을 웜 뮤트', 'autumn-deep':'가을 웜 딥', 'autumn-true':'가을 웜 트루',
+  'winter-bright':'겨울 쿨 브라이트', 'winter-deep':'겨울 쿨 딥', 'winter-true':'겨울 쿨 트루',
+};
+const CA_ALIAS = {
+  'soft summer':'summer-muted', 'muted summer':'summer-muted', 'soft autumn':'autumn-muted', 'muted autumn':'autumn-muted',
+  'dark autumn':'autumn-deep', 'deep autumn':'autumn-deep', 'dark winter':'winter-deep', 'deep winter':'winter-deep',
+  'clear spring':'spring-bright', 'bright spring':'spring-bright', 'clear winter':'winter-bright', 'bright winter':'winter-bright',
+  'light spring':'spring-light', 'light summer':'summer-light', 'true spring':'spring-true', 'warm spring':'spring-true',
+  'true summer':'summer-true', 'cool summer':'summer-true', 'true autumn':'autumn-true', 'warm autumn':'autumn-true',
+  'true winter':'winter-true', 'cool winter':'winter-true',
+};
+// Plain-words description of any colour: "(light, warm, clear)"
+function caDescribe(hex){
+  const l = _hexLab(hex), C = Math.hypot(l.a, l.b), h = Math.atan2(l.b, l.a)*180/Math.PI;
+  const w = [];
+  w.push(l.L > 72 ? 'light' : l.L < 42 ? 'deep' : 'mid-tone');
+  if(C < 10) w.push('neutral'); else w.push(h > 30 && h < 110 ? 'warm' : 'cool');
+  w.push(C > 48 ? 'vivid' : C < 24 ? 'soft, muted' : 'clear');
+  return '(' + w.join(', ') + ')';
+}
 
 function caAxes(evidence){
   const out = {};
@@ -12167,12 +12249,45 @@ function caDrawDrape(canvas, m, drape){
   return out;
 }
 
-const CA_ROUNDS = {
-  metal: { axis:'t', title:'Gold or silver?', A:{ metal:['#a8823a','#f3dc95','#c99a45','#f7e3a8'], val:+1, name:'gold' }, B:{ metal:['#8d9299','#eef0f3','#a7acb4','#f4f5f7'], val:-1, name:'silver' }, w:1.6 },
-  temp:  { axis:'t', title:'Warm or cool?', A:{ c:'#F2876A', val:+1, name:'warm coral' }, B:{ c:'#E37FA6', val:-1, name:'cool rose' }, w:1.6 },
-  value: { axis:'v', title:'Light or deep?', warm:{ A:{ c:'#FBD9BF', val:+1 }, B:{ c:'#7A4A2E', val:-1 } }, cool:{ A:{ c:'#DCD3F0', val:+1 }, B:{ c:'#4A2A55', val:-1 } }, w:2.0 },
-  chroma:{ axis:'c', title:'Clear or soft?', warm:{ A:{ c:'#FF6B2C', val:+1 }, B:{ c:'#B89A80', val:-1 } }, cool:{ A:{ c:'#E0218A', val:+1 }, B:{ c:'#A08CA0', val:-1 } }, w:2.0 },
+// Korean order: warm or cool first (웜/쿨), then the season, then the tone, then best vs second.
+const CA_STAGES = ['Warm or cool', 'Your season', 'Your tone', 'Best vs second'];
+const CA_MAX_ROUNDS = 10;
+const CA_DRAPES = {
+  metal:  { stage:0, title:'Gold or silver?', w:1.6, sides:[
+    { metal:['#a8823a','#f3dc95','#c99a45','#f7e3a8'], n:'Gold', d:'(warm, yellow shine)', ev:[['t',+1]] },
+    { metal:['#8d9299','#eef0f3','#a7acb4','#f4f5f7'], n:'Silver', d:'(cool, white shine)', ev:[['t',-1]] } ] },
+  temp:   { stage:0, title:'Coral or rose?', w:1.6, sides:[
+    { c:'#F2876A', n:'Coral', ev:[['t',+1]] }, { c:'#E37FA6', n:'Rose pink', ev:[['t',-1]] } ] },
+  white:  { stage:0, optional:'t', title:'Ivory or pure white?', w:1.2, sides:[
+    { c:'#F3E6CC', n:'Ivory', ev:[['t',+1]] }, { c:'#FFFFFF', n:'Pure white', ev:[['t',-1]] } ] },
+  season1:{ stage:1, title:'Which season suits you?', w:1.8,
+    warm:[ { c:'#FFA27A', n:'Peach coral', fam:'Spring', ev:[['v',+0.6],['c',+0.6]] }, { c:'#B5653A', n:'Terracotta', fam:'Autumn', ev:[['v',-0.6],['c',-0.6]] } ],
+    cool:[ { c:'#C9A9D6', n:'Soft lavender', fam:'Summer', ev:[['v',+0.6],['c',-0.6]] }, { c:'#B0126E', n:'Deep fuchsia', fam:'Winter', ev:[['v',-0.6],['c',+0.6]] } ] },
+  season2:{ stage:1, optional:'season', title:'One more: which season?', w:1.6,
+    warm:[ { c:'#F6C445', n:'Golden yellow', fam:'Spring', ev:[['v',+0.6],['c',+0.6]] }, { c:'#7C6A2E', n:'Olive bronze', fam:'Autumn', ev:[['v',-0.6],['c',-0.6]] } ],
+    cool:[ { c:'#9FB8DA', n:'Powder blue', fam:'Summer', ev:[['v',+0.6],['c',-0.6]] }, { c:'#1B2A7A', n:'Royal navy', fam:'Winter', ev:[['v',-0.6],['c',+0.6]] } ] },
+  value:  { stage:2, title:'Light or deep?', w:2.0,
+    warm:[ { c:'#FBD9BF', n:'Light peach', ev:[['v',+1]] }, { c:'#7A4A2E', n:'Chocolate', ev:[['v',-1]] } ],
+    cool:[ { c:'#DCD3F0', n:'Icy lilac', ev:[['v',+1]] }, { c:'#4A2A55', n:'Deep plum', ev:[['v',-1]] } ] },
+  value2: { stage:2, optional:'v', title:'Light or deep, once more', w:1.6,
+    warm:[ { c:'#FFE3A8', n:'Butter cream', ev:[['v',+1]] }, { c:'#5C3A21', n:'Espresso', ev:[['v',-1]] } ],
+    cool:[ { c:'#F2D3E2', n:'Ballet pink', ev:[['v',+1]] }, { c:'#2B1B3D', n:'Blackberry', ev:[['v',-1]] } ] },
+  chroma: { stage:2, title:'Clear or soft?', w:2.0,
+    warm:[ { c:'#FF6B2C', n:'Tangerine', ev:[['c',+1]] }, { c:'#B89A80', n:'Camel taupe', ev:[['c',-1]] } ],
+    cool:[ { c:'#E0218A', n:'Hot pink', ev:[['c',+1]] }, { c:'#A08CA0', n:'Dusty mauve', ev:[['c',-1]] } ] },
+  chroma2:{ stage:2, optional:'c', title:'Clear or soft, once more', w:1.6,
+    warm:[ { c:'#F2462E', n:'Tomato red', ev:[['c',+1]] }, { c:'#A0665A', n:'Brick rose', ev:[['c',-1]] } ],
+    cool:[ { c:'#0B5FD9', n:'Cobalt', ev:[['c',+1]] }, { c:'#7D8BA8', n:'Slate blue', ev:[['c',-1]] } ] },
 };
+// Is an optional round still needed, given what we know so far?
+function caRoundNeeded(kind, axes){
+  const t = axes.t.val, v = axes.v.val, c = axes.c.val;
+  if(kind==='t') return Math.abs(t) < 0.55;
+  if(kind==='season') return Math.abs(t >= 0 ? (v+c)/2 : (v-c)/2) < 0.45;
+  if(kind==='v') return Math.abs(v) < 0.5;
+  if(kind==='c') return Math.abs(c) < 0.5;
+  return true;
+}
 
 // ══ Flow state + screens ══
 let CA = null;
@@ -12195,7 +12310,7 @@ function caRender(){
     html = `${back}${caSteps(0)}
       <div class="cap-eyebrow">korean personal colour ✦</div>
       <div class="cap-title">Find your season<br><em>like a colourist would</em></div>
-      <div class="cap-sub">We measure your skin, eyes and hair, ask four questions, then you compare colours on your own face, the way a draping session works. MIMAE double-checks every choice against your measurements, in case your eye picks the wrong side.</div>
+      <div class="cap-sub">We measure your skin, eyes and hair, ask ten quick questions, then you compare up to ten colours on your own face, in the Korean order: warm or cool, then season, then tone. MIMAE double-checks every choice against your measurements, in case your eye picks the wrong side.</div>
       ${[['☀️','Daylight by a window','Face the window. No lamps, no harsh midday sun.'],
          ['🧴','Bare face, no filter','No makeup, glasses or coloured lenses. Turn off beauty mode.'],
          ['🎀','Hair back, plain top','Tie hair back from your face. Wear white or grey if you can.'],
@@ -12227,33 +12342,34 @@ function caRender(){
       <div class="cap-eyebrow">question ${CA.qIdx+1} of ${CA_QUIZ.length}</div>
       <div class="cap-q">${q.q}</div>
       ${q.sub?`<div class="cap-sub" style="margin-top:-12px;">${q.sub}</div>`:''}
-      ${q.opts.map((o,i)=>`<button class="cap-opt" onclick="caAnswer(${i})">${o.t}${o.small?`<small>${o.small}</small>`:''}</button>`).join('')}`;
+      ${q.opts.map((o,i)=>`<button class="cap-opt" onclick="caAnswer(${i})">${o.t}${o.small?`<small>${o.small}</small>`:''}</button>`).join('')}
+      <button class="cap-opt unsure" onclick="caAnswer(-1)">I'm not sure<small>(skip it, it won't count against you)</small></button>`;
   }
   else if(s === 'drape'){
     const r = CA.round;
     html = `${back}${caSteps(2)}
-      <div class="cap-progress"><div style="width:${(CA.roundIdx/Math.max(1,CA.roundTotal))*100}%"></div></div>
-      <div class="cap-eyebrow">draping ${CA.roundIdx+1} of ${CA.roundTotal}</div>
+      <div class="cap-stages">${CA_STAGES.map((st,i)=>`<span class="${i===r.stage?'on':i<r.stage?'done':''}">${st}</span>`).join('')}</div>
+      <div class="cap-eyebrow">drape ${CA.roundIdx+1} · up to ${CA_MAX_ROUNDS}</div>
       <div class="cap-q" style="margin-bottom:10px;">${r.title}</div>
       <div class="cap-cues">Tap the side where your skin looks <b style="color:#fff;">clearer and more even</b>, the shadow under your jaw is <b style="color:#fff;">lighter</b>, and your eyes and lips look <b style="color:#fff;">more defined</b>.</div>
-      <div class="cap-pair">${r.sides.map((sd,i)=>`<div class="cap-drape" onclick="caPickDrape(${i})"><span class="cap-drape-label">${'AB'[i]}</span><span id="cap-drape-${i}"></span></div>`).join('')}</div>
+      <div class="cap-pair">${r.sides.map((sd,i)=>`<div class="cap-drape" onclick="caPickDrape(${i})"><span class="cap-drape-label">${'AB'[i]}</span><span id="cap-drape-${i}"></span><div class="cap-drape-name">${escHTML(sd.n||'')}<small>${escHTML(sd.d||'')}</small></div></div>`).join('')}</div>
       <button class="cap-btn ghost" onclick="caPickDrape(-1)">I can't tell the difference</button>
       <div style="font-size:11px;color:rgba(255,255,255,0.35);text-align:center;margin-top:12px;">Tip: turn your screen brightness up and look at the skin, not the colour.</div>`;
   }
   else if(s === 'verdict'){
     const r = CA.round, v = CA.pending, ai = v.ai;
-    const L = i => 'AB'[i];
+    const L = i => `${'AB'[i]} (${escHTML(r.sides[i].n||'')})`;
     const head = v.i < 0 ? `MIMAE leans ${L(ai.pick)}` : 'A second opinion';
     const text = v.i < 0
       ? `You couldn’t tell, but ${escHTML(ai.reason)}, so <b>${L(ai.pick)}</b> should suit you a little better.`
       : `You picked <b>${L(v.i)}</b>, but ${escHTML(ai.reason)}, which points to <b>${L(ai.pick)}</b>. Look once more at your skin and the shadow under your jaw.`;
     html = `${back}${caSteps(2)}
-      <div class="cap-eyebrow">draping ${CA.roundIdx+1} of ${CA.roundTotal} · MIMAE’s check</div>
+      <div class="cap-eyebrow">drape ${CA.roundIdx+1} · MIMAE’s check</div>
       <div class="cap-q" style="margin-bottom:10px;">${head}</div>
       <div class="cap-verdict">${text}</div>
-      <div class="cap-pair">${r.sides.map((sd,i)=>`<div class="cap-drape${i===v.i?' mine':''}${i===ai.pick?' ai':''}" onclick="caCommitDrape(${i}, ${i===ai.pick?'\'ai\'':'\'own\''})"><span class="cap-drape-label">${L(i)}</span><span id="cap-drape-${i}"></span><span class="cap-badges">${i===v.i?'<span class="cap-badge">You</span>':''}${i===ai.pick?'<span class="cap-badge ai">MIMAE</span>':''}</span></div>`).join('')}</div>
-      <button class="cap-btn" onclick="caCommitDrape(${ai.pick}, 'ai')">Go with ${L(ai.pick)}</button>
-      ${v.i >= 0 ? `<button class="cap-btn ghost" style="margin-top:10px;" onclick="caCommitDrape(${v.i}, 'own')">Keep ${L(v.i)}, I’m sure</button>`
+      <div class="cap-pair">${r.sides.map((sd,i)=>`<div class="cap-drape${i===v.i?' mine':''}${i===ai.pick?' ai':''}" onclick="caCommitDrape(${i}, ${i===ai.pick?'\'ai\'':'\'own\''})"><span class="cap-drape-label">${'AB'[i]}</span><span id="cap-drape-${i}"></span><span class="cap-badges">${i===v.i?'<span class="cap-badge">You</span>':''}${i===ai.pick?'<span class="cap-badge ai">MIMAE</span>':''}</span></div>`).join('')}</div>
+      <button class="cap-btn" onclick="caCommitDrape(${ai.pick}, 'ai')">Go with ${'AB'[ai.pick]}</button>
+      ${v.i >= 0 ? `<button class="cap-btn ghost" style="margin-top:10px;" onclick="caCommitDrape(${v.i}, 'own')">Keep ${'AB'[v.i]}, I’m sure</button>`
                  : `<button class="cap-btn ghost" style="margin-top:10px;" onclick="caCommitDrape(-1, 'own')">Skip this one</button>`}
       <div style="font-size:11px;color:rgba(255,255,255,0.35);text-align:center;margin-top:12px;">Your eye and MIMAE both count. When you disagree, each counts a little less.</div>`;
   }
@@ -12275,6 +12391,7 @@ function caBack(){
   if(s==='paper'){ if(CA.paperIdx>0){ CA.paperIdx--; return caRender(); } CA.step='intro'; return caRender(); }
   if(s==='quiz'){ if(CA.qIdx>0){ CA.qIdx--; return caRender(); } CA.step='paper'; CA.paperIdx=CA.photos.length-1; return caRender(); }
   if(s==='verdict'){ CA.step='drape'; CA.pending=null; return caRender(); }
+  if(s==='drape' && CA.roundIdx > 0){ return caStartDraping(); }
   if(s==='drape'){ CA.step='quiz'; CA.qIdx=CA_QUIZ.length-1; return caRender(); }
   caExit();
 }
@@ -12330,8 +12447,8 @@ function caFinishMeasuring(){
   CA.qIdx = 0; CA.step = 'quiz'; caRender();
 }
 function caAnswer(i){
-  const q = CA_QUIZ[CA.qIdx], o = q.opts[i];
-  CA.answers[q.id] = { i, ev:o.ev };
+  const q = CA_QUIZ[CA.qIdx], o = i >= 0 ? q.opts[i] : null;
+  CA.answers[q.id] = { i, ev: o ? o.ev : [], q:q.q, a: o ? o.t : 'not sure' };
   if(CA.qIdx < CA_QUIZ.length-1){ CA.qIdx++; return caRender(); }
   caStartDraping();
 }
@@ -12341,26 +12458,40 @@ function caQuizEvidence(){
 function caCurrentAxes(){ return caAxes([...CA.evidence, ...caQuizEvidence(), ...CA.drapeEvidence]); }
 
 function caStartDraping(){
-  CA.drapeEvidence = []; CA.boosts = {}; CA.picks = []; CA.review = [];
-  CA.queue = ['metal','temp','value','chroma','final'];
-  CA.roundIdx = 0; CA.roundTotal = CA.queue.length;
+  CA.drapeEvidence = []; CA.boosts = {}; CA.picks = []; CA.review = []; CA.drapeLog = [];
+  CA.queue = ['metal','temp','white','season1','season2','value','value2','chroma','chroma2','final'];
+  CA.qPos = 0; CA.roundIdx = 0; CA.roundTotal = CA_MAX_ROUNDS;
   caNextRound();
 }
 function caNextRound(){
-  if(CA.roundIdx >= CA.queue.length) return caFinish();
-  const id = CA.queue[CA.roundIdx];
+  const required = ids => ids.filter(id => !(CA_DRAPES[id]?.optional) && id !== 'tiebreak').length;
+  while(CA.qPos < CA.queue.length){
+    const id = CA.queue[CA.qPos];
+    if(CA.roundIdx >= CA_MAX_ROUNDS) break;
+    const def = CA_DRAPES[id];
+    const optional = (def && def.optional) || id === 'tiebreak';
+    if(optional){
+      const roomLeft = CA_MAX_ROUNDS - CA.roundIdx - required(CA.queue.slice(CA.qPos+1));
+      if(roomLeft < 1 || (def && !caRoundNeeded(def.optional, caCurrentAxes()))){ CA.qPos++; continue; }
+    }
+    break;
+  }
+  if(CA.qPos >= CA.queue.length || CA.roundIdx >= CA_MAX_ROUNDS) return caFinish();
+  const id = CA.queue[CA.qPos];
   const axes = caCurrentAxes();
   const side = axes.t.val >= 0 ? 'warm' : 'cool';
   let round;
-  if(id==='metal' || id==='temp'){ const R = CA_ROUNDS[id]; round = { id, axis:R.axis, w:R.w, title:R.title, sides:[R.A, R.B] }; }
-  else if(id==='value' || id==='chroma'){ const R = CA_ROUNDS[id]; round = { id, axis:R.axis, w:R.w, title:R.title, sides:[R[side].A, R[side].B] }; }
-  else {
+  if(CA_DRAPES[id]){
+    const D = CA_DRAPES[id];
+    const sides = (D.sides || D[side]).map(sd=>({ ...sd, d: sd.d || (sd.c ? caDescribe(sd.c) : '') }));
+    round = { id, stage:D.stage, w:D.w, title:D.title, sides };
+  } else {
     const ranked = caRank(axes, CA.boosts);
     const [a, b] = [ranked[0], ranked[1]];
-    // Use the colours that best tell the two palettes apart (2nd-best pair for the tie-break)
     const rank = id==='final' ? 0 : 1;
-    round = { id, title: id==='final' ? 'Which suits you best?' : 'One more — which looks better?', final:true, sides:[
-      { c:caDistinctive(a.key, b.key, rank), type:a.key }, { c:caDistinctive(b.key, a.key, rank), type:b.key } ] };
+    const mk = (k, other) => { const hex = caDistinctive(k, other, rank), S2 = SEASON_DATA[k], i = S2.best.indexOf(hex);
+      return { c:hex, type:k, n:(S2.bestNames && S2.bestNames[i]) || 'Colour', d:caDescribe(hex) }; };
+    round = { id, stage:3, final:true, title: id==='final' ? 'Which suits you best?' : 'One more: which looks better?', sides:[ mk(a.key,b.key), mk(b.key,a.key) ] };
   }
   if(Math.random() < 0.5) round.sides.reverse(); // avoid left/right bias
   CA.round = round; CA.step = 'drape'; caRender();
@@ -12378,6 +12509,7 @@ const CA_AI_WHY = {
   t:{ pos:'your skin measures golden and warm', neg:'your skin measures pink and cool' },
   v:{ pos:'your skin and hair measure light', neg:'your skin and hair measure deep' },
   c:{ pos:'there’s strong contrast between your skin, eyes and hair', neg:'your skin, eyes and hair blend softly together' },
+  k:{ pos:'your hair and eyes stand out sharply against your skin', neg:'your hair, eyes and skin are close in depth' },
 };
 function caAiJudge(r){
   if(!CA.measures || !CA.measures.length) return null;
@@ -12388,11 +12520,16 @@ function caAiJudge(r){
     if(Math.abs(diff) < 0.2) return { pick:-1, conf:Math.abs(diff) };
     return { pick, conf:Math.min(1,Math.abs(diff)), reason:`your measurements sit closer to ${SEASON_DATA[r.sides[pick].type].name}` };
   }
-  const a = P[r.axis]; if(!a || a.weight < 0.3) return null;
-  const conf = Math.min(1, Math.abs(a.val)*1.6);
+  const axesUsed = [...new Set(r.sides.flatMap(sd=>sd.ev.map(e=>e[0])))];
+  if(axesUsed.reduce((s,a)=>s+(P[a]?.weight||0),0) < 0.3) return null;
+  const score = sd => sd.ev.reduce((s,[a,v])=>s+v*(P[a]?.val||0),0);
+  const diff = score(r.sides[0]) - score(r.sides[1]);
+  const conf = Math.min(1, Math.abs(diff)*0.8);
   if(conf < 0.25) return { pick:-1, conf };
-  const pick = Math.sign(a.val) === Math.sign(r.sides[0].val) ? 0 : 1;
-  return { pick, conf, reason: CA_AI_WHY[r.axis][a.val > 0 ? 'pos' : 'neg'] };
+  const pick = diff > 0 ? 0 : 1;
+  // the axis that did most of the deciding
+  const [axis] = r.sides[pick].ev.slice().sort((x,y)=>Math.abs(y[1]*(P[y[0]]?.val||0))-Math.abs(x[1]*(P[x[0]]?.val||0)))[0];
+  return { pick, conf, reason: CA_AI_WHY[axis][(P[axis]?.val||0) > 0 ? 'pos' : 'neg'] };
 }
 function caPickDrape(i){
   const ai = caAiJudge(CA.round);
@@ -12408,6 +12545,8 @@ function caCommitDrape(i, how){
   const overruled = how==='own' && ai && ai.pick >= 0 && i >= 0 && i !== ai.pick;
   CA.picks.push({ id:r.id, pick:i });
   if(ai && ai.pick >= 0) CA.review.push({ id:r.id, agreed: how==='agree', went: how, overruled });
+  CA.drapeLog.push({ round:r.title, options:r.sides.map(sd=>sd.n), chose: i>=0 ? r.sides[i].n : 'not sure',
+    mimae: ai && ai.pick>=0 ? r.sides[ai.pick].n : null, kept_against_mimae: overruled });
   CA.pending = null;
   // Kept your own pick against MIMAE: it still counts, but less
   const mul = overruled ? 0.5 : 1;
@@ -12418,11 +12557,12 @@ function caCommitDrape(i, how){
     }
     // Close call between the top two after the final? add one tie-break against the third
     const ranked = caRank(caCurrentAxes(), CA.boosts);
-    if(r.id==='final' && !CA.queue.includes('tiebreak') && (i < 0 || overruled || ranked[1].p > ranked[0].p*0.7)){ CA.queue.push('tiebreak'); CA.roundTotal++; }
+    if(r.id==='final' && !CA.queue.includes('tiebreak') && (i < 0 || overruled || ranked[1].p > ranked[0].p*0.7)){ CA.queue.push('tiebreak'); }
   } else if(i >= 0){
-    CA.drapeEvidence.push({ axis:r.axis, val:r.sides[i].val, w:r.w*mul, src:'drape' });
+    r.sides[i].ev.forEach(([axis,val])=>CA.drapeEvidence.push({ axis, val, w:r.w*mul, src:'drape' }));
   }
-  CA.roundIdx++; caNextRound();
+  CA.roundIdx++; CA.qPos++;
+  caNextRound();
 }
 
 function caFinish(){
@@ -12437,8 +12577,10 @@ function caFinish(){
   if(!CA.measures.length && confidence!=='low') confidence = 'medium';
   const review = CA.review || [], overruled = review.filter(x=>x.overruled).length;
   if(overruled >= 2) confidence = confidence==='high' ? 'medium' : 'low';
+  const worst = ranked[ranked.length-1];
   const res = {
-    seasonKey: top.key, runnerUp: second.key, confidence, method:'draping',
+    seasonKey: top.key, runnerUp: second.key, worstKey: worst.key, secondClose: second.p >= top.p*0.6, confidence, method:'draping',
+    answers: Object.values(CA.answers).map(a=>({ q:a.q, a:a.a })), drapes: CA.drapeLog || [],
     probs: ranked.slice(0,3).map(x=>({ key:x.key, p:Math.round(x.p*100)/100 })),
     axes: { t:axes.t.val, v:axes.v.val, c:axes.c.val, k:axes.k.val },
     measured: CA.base ? { skin:{ L:+CA.base.skin.L.toFixed(1), a:+CA.base.skin.a.toFixed(1), b:+CA.base.skin.b.toFixed(1) },
@@ -12451,7 +12593,7 @@ function caFinish(){
   CA = null;
   renderColourResult(SEASON_DATA[res.seasonKey]);
   caSaveAnalysis(res);
-  showToast('Your season: ' + SEASON_DATA[res.seasonKey].name + '');
+  setTimeout(()=>caResultSheet(), 350);
 }
 
 // ══ Result card: confidence, runner-up, axes, feedback ══
@@ -12471,7 +12613,7 @@ function caAnalysisCard(key){
   if(r.consistent === false) tips.push('face the window straight on so both cheeks are evenly lit, and keep the same light across photos');
   if((r.unsure||0) >= 2) tips.push('try draping with your screen brightness up');
   if((r.aiOverruled||0) >= 2) tips.push('redo the draping in daylight, since you and MIMAE disagreed a few times');
-  return `<div class="cw-analysis">
+  return `${caTonesBlock(r)}<div class="cw-analysis">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
       <span class="cw-conf" style="${confStyle}">${confText}</span>
       ${run ? `<span style="font-size:11px;color:#9a8a94;">close to <b style="color:#3a2a35;">${escHTML(run.name)}</b></span>` : ''}
@@ -13561,9 +13703,12 @@ const TO_DEFAULT = { // used before someone has a season
 let TO = null, _toLandmarker = null;
 
 function toPalette(){
-  const r = S.colourResult && SEASON_DATA[S.colourResult.seasonKey];
-  return r ? { r, name:r.name } : { r:TO_DEFAULT, name:null };
+  const k = (TO && TO.season) || S.colourResult?.seasonKey;
+  const r = k && SEASON_DATA[k];
+  return r ? { r, name:r.name, key:k, mine: !!S.colourResult && k===S.colourResult.seasonKey } : { r:TO_DEFAULT, name:null, key:null, mine:false };
 }
+function toSetSeason(k){ if(!TO) return; TO.season = k || null; TO.pick.lips = 0; toPanel();
+  const t = document.querySelector('#tryon .to-title span'); if(t) t.textContent = toPalette().name || 'Try on'; }
 function toShadeList(tab){
   const { r } = toPalette();
   if(tab==='drape') return [
@@ -13571,6 +13716,14 @@ function toShadeList(tab){
     ...(r.avoid||[]).map((c,i)=>({ c, n:r.avoidNames?.[i]||'', good:false })),
   ];
   return (r[tab]||[]).map(m=>({ c:m.c, n:m.n, good:true }));
+}
+function toSeasonBar(){
+  const cr = S.colourResult; if(!cr) return '';
+  const cur = toPalette().key;
+  const chip = (k,l) => k && SEASON_DATA[k] ? `<button class="to-season${cur===k?' on':''}" onclick="toSetSeason('${k}')"><i style="background:${SEASON_DATA[k].best[0]}"></i>${l}</button>` : '';
+  const others = Object.keys(CA_TYPES).filter(k=>![cr.seasonKey,cr.runnerUp,cr.worstKey].includes(k));
+  return `<div class="to-seasons">${chip(cr.seasonKey,'Best')}${chip(cr.runnerUp,'Second')}${chip(cr.worstKey,'Worst')}
+    <select class="to-season-all" onchange="toSetSeason(this.value)"><option value="">All 12 tones</option>${others.map(k=>`<option value="${k}"${cur===k?' selected':''}>${escHTML(SEASON_DATA[k].name)}</option>`).join('')}</select></div>`;
 }
 
 async function toLoadLandmarker(){
@@ -13584,10 +13737,10 @@ async function toLoadLandmarker(){
   return _toLandmarker;
 }
 
-async function openTryOn(tab){
+async function openTryOn(tab, seasonKey){
   if(document.getElementById('tryon')) return;
+  TO = { season: seasonKey || null, tab: tab || 'lips', pick:{ lips:0, blush:-1, shadow:-1, drape:-1 }, amt:{ lips:0.7, blush:0.45, shadow:0.5, drape:1 }, finish:'satin', before:false, raf:0, stream:null, lm:null, lastT:-1 };
   const { name } = toPalette();
-  TO = { tab: tab || 'lips', pick:{ lips:0, blush:-1, shadow:-1, drape:-1 }, amt:{ lips:0.7, blush:0.45, shadow:0.5, drape:1 }, finish:'satin', before:false, raf:0, stream:null, lm:null, lastT:-1 };
   const el = document.createElement('div'); el.id = 'tryon';
   el.innerHTML = `
     <div class="to-stage">
@@ -13645,7 +13798,7 @@ function toPanel(){
   const tabs = [['lips','Lips'],['blush','Blush'],['shadow','Eyes'],['drape','Colours']];
   const list = toShadeList(TO.tab), pick = TO.pick[TO.tab];
   const label = TO.tab==='drape' ? (name ? 'Hold colours to your face' : 'Hold colours to your face')
-    : (name ? `Picked for ${name}` : 'Try a shade');
+    : (name ? `${toPalette().mine ? 'Picked for' : 'From'} ${name}` : 'Try a shade');
   const sw = (s,i)=>`<button class="to-sw${i===pick?' on':''}${s.good?'':' avoid'}" onclick="toPick(${i})"><i style="background:${s.c}"></i>${escHTML(s.n)}</button>`;
   let row;
   if(TO.tab==='drape'){
@@ -13660,9 +13813,10 @@ function toPanel(){
       ${TO.tab==='lips' ? `<div class="to-fins">${['matte','satin','gloss','shimmer'].map(f=>`<button class="to-fin${TO.finish===f?' on':''}" onclick="TO.finish='${f}';toPanel()">${f[0].toUpperCase()+f.slice(1)}</button>`).join('')}</div>` : ''}`;
   }
   document.getElementById('to-panel').innerHTML = `
+    ${toSeasonBar()}
     <div class="to-tabs">${tabs.map(([k,l])=>`<button class="to-tab${TO.tab===k?' on':''}" onclick="TO.tab='${k}';toPanel()">${l}</button>`).join('')}</div>
     ${row}
-    ${name ? `<button class="to-look" onclick="toFullLook()">Wear my ${escHTML(name)} look</button>`
+    ${name ? `<button class="to-look" onclick="toFullLook()">Wear the ${escHTML(name)} look</button>`
            : `<button class="to-look" onclick="closeTryOn();showScreen('colour')">Find my colours for personal shades</button>`}`;
   toVerdict();
 }
@@ -13671,7 +13825,7 @@ function toFullLook(){ Object.assign(TO.pick, { lips:0, blush:0, shadow:0 }); to
 function toVerdict(){
   const v = document.getElementById('to-verdict'); if(!v || !TO) return;
   const { name } = toPalette();
-  if(TO.tab!=='drape' || TO.pick.drape<0 || !name){ v.style.opacity = 0; return; }
+  if(TO.tab!=='drape' || TO.pick.drape<0 || !name || !toPalette().mine){ v.style.opacity = 0; return; }
   const s = toShadeList('drape')[TO.pick.drape];
   v.className = 'to-verdict ' + (s.good ? 'good' : 'bad');
   v.textContent = s.good ? `${s.n} · skin looks brighter and clearer` : `${s.n} · notice shadows and dullness`;
@@ -13696,7 +13850,7 @@ function toLoop(){
   TO.raf = requestAnimationFrame(toLoop);
 }
 
-function toShade(tab){ const i = TO.pick[tab]; return i < 0 ? null : toShadeList(tab)[i]; }
+function toShade(tab){ const i = TO.pick[tab]; return i < 0 ? null : (toShadeList(tab)[i] || null); }
 function toPath(ctx, lm, idx, W, H){ idx.forEach((k,i)=>{ const p=lm[k]; i ? ctx.lineTo(p.x*W,p.y*H) : ctx.moveTo(p.x*W,p.y*H); }); ctx.closePath(); }
 
 // Smooth the face mesh between frames (One Euro filter): steady when still, quick when moving
@@ -13857,6 +14011,274 @@ function toSnap(){
     if(navigator.canShare?.({ files:[file] })) navigator.share({ files:[file], title:'My MIMAE look' }).catch(()=>{});
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mimae-look.jpg'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 2000); }
   }, 'image/jpeg', 0.92);
+}
+</script>
+
+
+<script id="ca-korean-js">
+/* ══ Best · second · worst tones, the 12-tone wheel, and the result sheet ══ */
+function caToneName(k){ return SEASON_DATA[k]?.name || k; }
+function caTonesBlock(r){
+  if(!r || r.method!=='draping' || !r.worstKey) return '';
+  const tile = (k, label, cls) => { const d = SEASON_DATA[k]; if(!d) return '';
+    return `<button class="cw-tone ${cls}" onclick="openTryOn('lips','${k}')">
+      <span class="cw-tone-k">${label}</span><b>${escHTML(d.name)}</b><span class="cw-tone-ko">${CA_KO[k]||''}</span>
+      <span class="cw-tone-dots">${d.best.slice(0,5).map(c=>`<i style="background:${c}"></i>`).join('')}</span>
+      <span class="cw-tone-try">${cls==='worst' ? 'See why' : 'Try it on'} →</span></button>`; };
+  return `<div class="cw-tones">
+    <div class="cw-h" style="margin-bottom:10px;">Your tones</div>
+    <div class="cw-tone-row">${tile(r.seasonKey,'Best','best')}${tile(r.runnerUp, r.secondClose ? 'Close second' : 'Second','second')}${tile(r.worstKey,'Worst','worst')}</div>
+    ${caToneWheel(r.seasonKey, r.runnerUp, r.worstKey)}
+    <div class="cw-wheel-note">${r.secondClose ? 'Your second tone came out very close, so its shades work for you too. ' : ''}Tap any tone to see it on your face.</div>
+  </div>`;
+}
+// 12 tones around the wheel, laid out like a colourist's chart: bright at the top, soft at the bottom,
+// light on the right, dark on the left.
+const CA_WHEEL = ['spring-bright','spring-true','spring-light','summer-light','summer-true','summer-muted',
+                  'autumn-muted','autumn-true','autumn-deep','winter-deep','winter-true','winter-bright'];
+function caToneWheel(best, second, worst){
+  const W = 320, cx = 160, cy = 160, R = 118, r0 = 25;
+  const dots = CA_WHEEL.map((k,i)=>{
+    const a = (15 + i*30) * Math.PI/180, x = cx + R*Math.sin(a), y = cy - R*Math.cos(a);
+    const [w1, w2] = caToneName(k).split(' ');
+    const on = k===best || k===second, off = k===worst;
+    const tag = k===best ? 'BEST' : k===second ? '2ND' : k===worst ? 'WORST' : '';
+    const tx = cx + (R-r0-13)*Math.sin(a), ty = cy - (R-r0-13)*Math.cos(a);
+    return `<g class="${off?'wh-off':''}" onclick="openTryOn('lips','${k}')" style="cursor:pointer">
+      ${on ? `<circle cx="${x}" cy="${y}" r="${r0+5}" fill="none" stroke="${k===best?'#3d1a2e':'#b08a76'}" stroke-width="${k===best?2:1.4}"/>` : ''}
+      <circle cx="${x}" cy="${y}" r="${r0}" fill="${CA_TYPES[k].drape}"/>
+      <text x="${x}" y="${y-1.5}" text-anchor="middle" class="wh-t" fill="${_hexLum(CA_TYPES[k].drape)>0.45?'#3d1a2e':'#fff'}">${w1}</text>
+      <text x="${x}" y="${y+7}" text-anchor="middle" class="wh-t" fill="${_hexLum(CA_TYPES[k].drape)>0.45?'#3d1a2e':'#fff'}">${w2||''}</text>
+      ${tag ? `<text x="${tx}" y="${ty+3}" text-anchor="middle" class="wh-tag${k===worst?' worst':''}">${tag}</text>` : ''}
+    </g>`; }).join('');
+  return `<svg class="cw-wheel" viewBox="-14 -14 ${W+28} ${W+28}" role="img" aria-label="12-tone colour wheel">
+    <line x1="${cx}" y1="${cy-R+8}" x2="${cx}" y2="${cy+R-8}" stroke="#e8d8df"/><line x1="${cx-R+8}" y1="${cy}" x2="${cx+R-8}" y2="${cy}" stroke="#e8d8df"/>
+    <text x="${cx-44}" y="${cy-30}" class="wh-q">WINTER</text><text x="${cx+44}" y="${cy-30}" class="wh-q">SPRING</text>
+    <text x="${cx-44}" y="${cy+40}" class="wh-q">AUTUMN</text><text x="${cx+44}" y="${cy+40}" class="wh-q">SUMMER</text>
+    <text x="${cx}" y="-2" class="wh-ax">BRIGHT</text><text x="${cx}" y="${W+10}" class="wh-ax">SOFT</text>
+    <text x="${W+8}" y="${cy+3}" class="wh-ax" transform="rotate(90 ${W+8} ${cy})">LIGHT</text><text x="-8" y="${cy+3}" class="wh-ax" transform="rotate(-90 -8 ${cy})">DARK</text>
+    ${dots}</svg>`;
+}
+function caResultSheet(){
+  const r = S.colourResult; if(!r) return;
+  const b = SEASON_DATA[r.seasonKey], s2 = SEASON_DATA[r.runnerUp], w = SEASON_DATA[r.worstKey];
+  const row = (d,k,label) => d ? `<div class="crs-row"><span class="crs-k">${label}</span><span class="crs-n">${escHTML(d.name)}<small>${CA_KO[k]||''}</small></span><span class="crs-dots">${d.best.slice(0,4).map(c=>`<i style="background:${c}"></i>`).join('')}</span></div>` : '';
+  openSheet(`<div class="crs">
+    <div class="crs-kicker">your colour analysis</div>
+    <div class="crs-title">You're a ${escHTML(b.name)}</div>
+    ${row(b,r.seasonKey,'Best')}${row(s2,r.runnerUp,'Second')}${row(w,r.worstKey,'Worst')}
+    <button class="btn-gold" onclick="closeSheet('ca-result-sheet');openTryOn('lips','${r.seasonKey}')">See your colours on you</button>
+    <button class="crs-ghost" onclick="closeSheet('ca-result-sheet');openMimaeBot()">Ask MIMAE about my result</button>
+  </div>`, { id:'ca-result-sheet' });
+}
+</script>
+
+<style id="ca-korean-css">
+#screen-colour .cap-opt.unsure { background:transparent; border-style:dashed; color:rgba(255,255,255,0.6); }
+.cap-stages { display:flex; justify-content:center; gap:4px; flex-wrap:wrap; margin:0 0 12px; }
+.cap-stages span { font-size:10px; letter-spacing:0.06em; padding:4px 9px; border-radius:20px; color:rgba(255,255,255,0.4); border:1px solid rgba(255,255,255,0.12); }
+.cap-stages span.done { color:rgba(255,232,240,0.7); }
+.cap-stages span.on { background:#f6d3c4; color:#3d1a2e; border-color:#f6d3c4; }
+.cap-drape-name { position:absolute; left:0; right:0; bottom:0; padding:18px 8px 7px; text-align:center; font:500 12px 'DM Sans',sans-serif; color:#fff; background:linear-gradient(transparent, rgba(0,0,0,0.55)); }
+.cap-drape-name small { display:block; font-size:10px; font-weight:400; color:rgba(255,255,255,0.75); }
+.cap-drape .cap-badges { bottom:44px; }
+.cw-tones { background:#fff; border:1px solid #eee5ea; border-radius:20px; padding:16px; margin:0 0 16px; }
+.cw-tone-row { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+.cw-tone { display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:12px 10px; border-radius:16px; border:1px solid #eee5ea; background:#fdf8f4; text-align:left; cursor:pointer; font-family:'DM Sans',sans-serif; color:#3d1a2e; min-width:0; }
+.cw-tone.best { background:#3d1a2e; border-color:#3d1a2e; color:#fff; }
+.cw-tone.worst { opacity:0.8; }
+.cw-tone-k { font-size:9.5px; letter-spacing:0.14em; text-transform:uppercase; opacity:0.65; }
+.cw-tone b { font-family:'Cormorant Garamond',serif; font-weight:500; font-size:17px; line-height:1.1; }
+.cw-tone-ko { font-size:10px; opacity:0.65; }
+.cw-tone-dots { display:flex; gap:3px; margin:6px 0 4px; }
+.cw-tone-dots i { width:12px; height:12px; border-radius:50%; box-shadow:inset 0 0 0 1px rgba(0,0,0,0.06); }
+.cw-tone.worst .cw-tone-dots i { filter:saturate(0.8); }
+.cw-tone-try { font-size:10.5px; opacity:0.75; }
+.cw-wheel { display:block; width:100%; max-width:320px; margin:14px auto 4px; overflow:visible; }
+.cw-wheel .wh-t { font:500 6.6px 'DM Sans',sans-serif; letter-spacing:0.03em; pointer-events:none; }
+.cw-wheel .wh-tag { font:600 8px 'DM Sans',sans-serif; letter-spacing:0.12em; fill:#3d1a2e; }
+.cw-wheel .wh-tag.worst { fill:#b08a76; }
+.cw-wheel .wh-off { opacity:0.38; }
+.cw-wheel .wh-q { font:500 11px 'Cormorant Garamond',serif; letter-spacing:0.22em; fill:#c9b4bd; text-anchor:middle; }
+.cw-wheel .wh-ax { font:500 8px 'DM Sans',sans-serif; letter-spacing:0.18em; fill:#9a7d8a; text-anchor:middle; }
+.cw-wheel-note { font-size:11.5px; color:#9a8a94; text-align:center; line-height:1.5; }
+.ca-bot-card .bot-dot { width:34px; height:34px; border-radius:50%; flex-shrink:0; display:flex; align-items:center; justify-content:center; font:500 16px 'Cormorant Garamond',serif; color:#fff; box-shadow:0 0 0 1.5px rgba(255,250,252,0.85); }
+.crs { text-align:center; }
+.crs-kicker { font-size:10px; letter-spacing:0.16em; text-transform:uppercase; color:#b08a76; }
+.crs-title { font-family:'Cormorant Garamond',serif; font-weight:500; font-size:28px; color:#3d1a2e; margin:6px 0 14px; }
+.crs-row { display:flex; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid #f0e4ea; text-align:left; }
+.crs-k { width:56px; font-size:10px; letter-spacing:0.12em; text-transform:uppercase; color:#b08a76; }
+.crs-n { flex:1; font-size:14px; color:#3d1a2e; }
+.crs-n small { display:block; font-size:11px; color:#9a8a94; }
+.crs-dots { display:flex; gap:3px; } .crs-dots i { width:14px; height:14px; border-radius:50%; }
+.crs .btn-gold { margin-top:18px; }
+.crs-ghost { display:block; width:100%; margin-top:10px; padding:12px; border-radius:16px; border:1px solid #eadbe2; background:none; color:#3d1a2e; font:500 13px 'DM Sans',sans-serif; cursor:pointer; }
+#tryon .to-seasons { display:flex; gap:6px; overflow-x:auto; padding:0 16px 12px; scrollbar-width:none; }
+#tryon .to-seasons::-webkit-scrollbar { display:none; }
+#tryon .to-season { flex-shrink:0; display:flex; align-items:center; gap:6px; padding:6px 12px 6px 7px; border-radius:20px; border:1px solid rgba(61,26,46,0.16); background:none; color:#3d1a2e; font:500 12px 'DM Sans',sans-serif; cursor:pointer; }
+#tryon .to-season i { width:16px; height:16px; border-radius:50%; }
+#tryon .to-season.on { background:#3d1a2e; color:#fff; border-color:#3d1a2e; }
+#tryon .to-season-all { flex-shrink:0; padding:6px 10px; border-radius:20px; border:1px solid rgba(61,26,46,0.16); background:none; color:#6b4a5a; font:400 12px 'DM Sans',sans-serif; }
+</style>
+<style id="mimae-bot-css">
+/* ── MIMAE bot: colour guide chat, themed by the person's palette ── */
+#mimae-bot { position:fixed; inset:0; z-index:960; display:flex; flex-direction:column; background:#fdf8f4; font-family:'DM Sans',sans-serif; color:#3d1a2e; }
+#mimae-bot .mb-head { position:relative; padding:calc(env(safe-area-inset-top) + 14px) 18px 22px; color:#fff; background:var(--mb-grad); }
+#mimae-bot .mb-head::after { content:''; position:absolute; inset:0; background:linear-gradient(rgba(20,5,13,0.18), rgba(20,5,13,0.35)); pointer-events:none; }
+#mimae-bot .mb-head > * { position:relative; z-index:1; }
+#mimae-bot .mb-top { display:flex; align-items:center; justify-content:space-between; }
+#mimae-bot .mb-x { width:34px; height:34px; border-radius:50%; border:1px solid rgba(255,255,255,0.4); background:rgba(255,255,255,0.12); color:#fff; font-size:18px; cursor:pointer; }
+#mimae-bot .mb-name { font-family:'Cormorant Garamond',serif; font-weight:500; font-size:30px; line-height:1; margin-top:14px; }
+#mimae-bot .mb-sub { font-size:11px; letter-spacing:0.14em; text-transform:uppercase; opacity:0.85; margin-top:6px; }
+#mimae-bot .mb-dots { display:flex; gap:4px; }
+#mimae-bot .mb-dots i { width:14px; height:14px; border-radius:50%; box-shadow:0 0 0 1.5px rgba(255,255,255,0.8); }
+#mimae-bot .mb-list { flex:1; overflow-y:auto; padding:18px 16px 8px; display:flex; flex-direction:column; gap:10px; }
+#mimae-bot .mb-msg { max-width:84%; padding:11px 14px; border-radius:18px; font-size:14px; line-height:1.55; white-space:pre-wrap; word-wrap:break-word; }
+#mimae-bot .mb-msg.bot { align-self:flex-start; background:#fff; border:1px solid #f0e2e8; border-left:3px solid var(--mb-accent); border-radius:6px 18px 18px 18px; }
+#mimae-bot .mb-msg.me { align-self:flex-end; background:var(--mb-accent); color:#fff; border-radius:18px 18px 6px 18px; }
+#mimae-bot .mb-src { display:block; margin-top:8px; font-size:11px; color:#9a8a94; }
+#mimae-bot .mb-src a { color:var(--mb-accent); }
+#mimae-bot .mb-typing { align-self:flex-start; display:flex; gap:4px; padding:14px 16px; background:#fff; border-radius:6px 18px 18px 18px; border:1px solid #f0e2e8; }
+#mimae-bot .mb-typing i { width:6px; height:6px; border-radius:50%; background:var(--mb-accent); animation:mbDot 1.1s infinite; }
+#mimae-bot .mb-typing i:nth-child(2) { animation-delay:.15s; } #mimae-bot .mb-typing i:nth-child(3) { animation-delay:.3s; }
+@keyframes mbDot { 0%,60%,100% { opacity:.25; transform:translateY(0); } 30% { opacity:1; transform:translateY(-3px); } }
+#mimae-bot .mb-chips { display:flex; gap:6px; overflow-x:auto; padding:4px 16px 10px; scrollbar-width:none; }
+#mimae-bot .mb-chips::-webkit-scrollbar { display:none; }
+#mimae-bot .mb-chip { flex-shrink:0; padding:8px 13px; border-radius:20px; border:1px solid #eadbe2; background:#fff; color:#3d1a2e; font:400 12.5px 'DM Sans',sans-serif; cursor:pointer; }
+#mimae-bot .mb-bar { display:flex; gap:8px; padding:10px 14px calc(env(safe-area-inset-bottom) + 12px); background:#fff; border-top:1px solid #f0e2e8; }
+#mimae-bot .mb-in { flex:1; padding:12px 16px; border-radius:22px; border:1px solid #eadbe2; background:#fdf8f4; font:400 15px 'DM Sans',sans-serif; color:#3d1a2e; outline:none; }
+#mimae-bot .mb-in:focus { border-color:var(--mb-accent); }
+#mimae-bot .mb-send { width:44px; height:44px; border-radius:50%; border:none; background:var(--mb-accent); color:#fff; font-size:18px; cursor:pointer; }
+#mimae-bot .mb-send:disabled { opacity:0.4; }
+</style>
+<script id="mimae-bot-js">
+/* ══ MIMAE bot — reads the person's colour result and the page, and talks it through ══ */
+let MB = null;
+function mbResult(){ const r = S.colourResult; return r && SEASON_DATA[r.seasonKey] ? r : null; }
+function openMimaeBot(prefill){
+  if(document.getElementById('mimae-bot')) return;
+  const r = mbResult(), d = r ? SEASON_DATA[r.seasonKey] : null;
+  const grad = d ? d.gradient : 'linear-gradient(135deg,#f6c7d8,#c4617a)';
+  const accent = d ? seasonAccent(d) : '#c4617a';
+  MB = MB || { msgs:[] };
+  const el = document.createElement('div'); el.id = 'mimae-bot';
+  el.style.setProperty('--mb-grad', grad); el.style.setProperty('--mb-accent', accent);
+  el.innerHTML = `
+    <div class="mb-head">
+      <div class="mb-top"><button class="mb-x" onclick="closeMimaeBot()" aria-label="Close">×</button>
+        ${d ? `<span class="mb-dots">${d.best.slice(0,4).map(c=>`<i style="background:${c}"></i>`).join('')}</span>` : ''}</div>
+      <div class="mb-name">MIMAE</div>
+      <div class="mb-sub">your colour guide${d ? ' · ' + escHTML(d.name) : ''}</div>
+    </div>
+    <div class="mb-list" id="mb-list"></div>
+    <div class="mb-chips" id="mb-chips"></div>
+    <form class="mb-bar" onsubmit="event.preventDefault();mbSend()">
+      <input class="mb-in" id="mb-in" maxlength="600" placeholder="Ask about your colours" autocomplete="off">
+      <button class="mb-send" id="mb-send" aria-label="Send">↑</button>
+    </form>`;
+  document.body.appendChild(el);
+  if(!MB.msgs.length){
+    MB.msgs.push({ role:'assistant', content: d
+      ? `Hi ${escHTML((window.CUPID_USER?.displayName)||'love')}, I've read your result. You came out as ${d.name}${r.runnerUp ? `, with ${caToneName(r.runnerUp)} as your second tone` : ''}. Ask me why, why not another tone, or what to buy.`
+      : 'Hi, I\'m MIMAE. Do your colour analysis first and I\'ll explain your result, or ask me anything about colour and makeup.' });
+  }
+  mbPaint();
+  if(prefill) mbSend(prefill); else setTimeout(()=>document.getElementById('mb-in')?.focus(), 200);
+}
+function closeMimaeBot(){ document.getElementById('mimae-bot')?.remove(); }
+function mbChips(){
+  const r = mbResult(); if(!r) return ['What is a colour season?','Warm vs cool undertone?'];
+  const alt = r.runnerUp ? caToneName(r.runnerUp) : 'another season';
+  return [`Why not ${alt}?`, 'Why am I this tone?', 'Which lipstick should I buy?', 'What should I wear?', 'I think my result is wrong'];
+}
+function mbPaint(){
+  const list = document.getElementById('mb-list'); if(!list) return;
+  list.innerHTML = MB.msgs.map(m=>`<div class="mb-msg ${m.role==='user'?'me':'bot'}">${m.role==='user' ? escHTML(m.content) : m.content}${m.sources?.length ? `<span class="mb-src">Sources: ${m.sources.map(s=>`<a href="${escHTML(s.url)}" target="_blank" rel="noopener">${escHTML(clip(s.title||s.url,40))}</a>`).join(' · ')}</span>` : ''}</div>`).join('')
+    + (MB.busy ? '<div class="mb-typing"><i></i><i></i><i></i></div>' : '');
+  list.scrollTop = list.scrollHeight;
+  const chips = document.getElementById('mb-chips');
+  if(chips) chips.innerHTML = MB.msgs.length <= 2 && !MB.busy ? mbChips().map(c=>`<button class="mb-chip" onclick="mbSend(this.textContent)">${escHTML(c)}</button>`).join('') : '';
+  const send = document.getElementById('mb-send'); if(send) send.disabled = !!MB.busy;
+}
+// What MIMAE "sees": the result, the evidence behind it, and the screen the person is on.
+function mbContext(){
+  const r = mbResult();
+  const pal = k => { const d = SEASON_DATA[k]; return d ? { name:d.name, korean:CA_KO[k]||d.korean, best_colours:d.bestNames, avoid:d.avoidNames,
+    lips:d.lips.map(x=>x.n), blush:d.blush.map(x=>x.n), eyeshadow:d.shadow.map(x=>x.n), metals:d.metals, hair:d.hair, foundation:d.foundation } : null; };
+  const screen = document.getElementById('tryon') ? `virtual try-on mirror, showing ${toPalette().name||'general'} shades, tab ${TO?.tab}`
+    : (document.querySelector('.screen.active')?.id || '').replace('screen-','');
+  const page = (document.getElementById('colour-results')?.innerText || '').replace(/\s+\n/g,'\n').slice(0, 2500);
+  if(!r) return { screen, has_result:false };
+  return {
+    screen, has_result:true,
+    best: pal(r.seasonKey), second: pal(r.runnerUp), worst: r.worstKey ? { name:caToneName(r.worstKey), korean:CA_KO[r.worstKey] } : null,
+    second_is_close: !!r.secondClose, confidence: r.confidence, method: r.method,
+    top_matches: (r.probs||[]).map(p=>({ tone:caToneName(p.key), share:p.p })),
+    axes_note: 'each -1..1: t warm(+)/cool(-), v light(+)/deep(-), c clear(+)/soft(-), k contrast high(+)/low(-)',
+    axes: r.axes, measured_from_photo: r.measured, white_paper_used: r.whiteRef, photos: r.photos,
+    quiz: r.answers || [], draping: r.drapes || [],
+    mimae_photo_check: r.aiChecked ? { checked:r.aiChecked, agreed:r.aiAgreed, kept_own_pick_against_mimae:r.aiOverruled } : null,
+    page_text: page,
+  };
+}
+async function mbSend(text){
+  const inp = document.getElementById('mb-in');
+  const q = (text || inp?.value || '').trim(); if(!q || MB.busy) return;
+  if(inp) inp.value = '';
+  MB.msgs.push({ role:'user', content:q }); MB.busy = true; mbPaint();
+  const history = MB.msgs.filter((m,i)=>!(i===0 && m.role==='assistant')).slice(-16).map(m=>({ role:m.role, content: m.role==='assistant' ? m.content.replace(/<[^>]+>/g,'') : m.content }));
+  let reply, sources = [];
+  try {
+    const res = await api('/mimae-bot', { method:'POST', body:{ messages:history, context:mbContext() } });
+    reply = escHTML(res.reply); sources = res.sources || [];
+  } catch(e){
+    // No server (demo / offline): answer from the result on this phone
+    reply = (e.status === 429) ? escHTML(e.message) : mbLocalReply(q);
+  }
+  MB.busy = false; MB.msgs.push({ role:'assistant', content:reply, sources }); mbPaint();
+}
+
+// ── On-device answers when the MIMAE server isn't reachable ──
+function mbFindTone(q){
+  const s = q.toLowerCase();
+  for(const [alias,k] of Object.entries(CA_ALIAS)) if(s.includes(alias)) return k;
+  for(const k of Object.keys(CA_TYPES)) if(s.includes(SEASON_DATA[k].name.toLowerCase())) return k;
+  return null;
+}
+const MB_AXIS = {
+  t:['warm','cool','undertone'], v:['light','deep','depth'], c:['clear and bright','soft and muted','clarity'], k:['high-contrast','low-contrast','contrast'],
+};
+function mbAxisWord(a, val){ return val >= 0 ? MB_AXIS[a][0] : MB_AXIS[a][1]; }
+function mbLocalReply(q){
+  const r = mbResult(), s = q.toLowerCase();
+  if(!r) return 'Do the full colour analysis first (photos, questions and draping) and I\'ll explain your result and your best shades ♡';
+  const me = SEASON_DATA[r.seasonKey], ax = r.axes || {t:0,v:0,c:0,k:0};
+  const list = a => a.slice(0,-1).join(', ') + (a.length>1 ? ' and ' : '') + a[a.length-1];
+  const tone = mbFindTone(q);
+  if(tone && tone !== r.seasonKey){
+    const T = CA_TYPES[tone], cmp = { t:['warmer','cooler'], v:['lighter','deeper'], c:['clearer','softer'] }, diff = [], mine = [];
+    for(const a of ['t','v','c']){ if(Math.abs(T[a]-ax[a]) > 0.7){ diff.push(cmp[a][T[a] > ax[a] ? 0 : 1]); mine.push(mbAxisWord(a, ax[a])); } }
+    const name = SEASON_DATA[tone].name;
+    const second = tone === r.runnerUp ? ` It is your second tone though, so its shades can still work for you.` : '';
+    return diff.length ? `${name} is ${list(diff)} than your colouring. Your photo, answers and drapes read as ${list(mine)}, which points to ${me.name} instead.${second}`
+                       : `${name} is close to you. The difference is small, which is why your second tone matters.${second}`;
+  }
+  if(/lip|lipstick|blush|eyeshadow|shadow|makeup|make-up|buy|shade/.test(s))
+    return `For ${me.name}: lips in ${list(me.lips.map(x=>x.n))}; blush in ${list(me.blush.map(x=>x.n))}; eyeshadow in ${list(me.shadow.slice(0,3).map(x=>x.n))}. Tap "See it on you" to try them on live.`;
+  if(/wear|clothes|outfit|dress|colour to wear|color to wear/.test(s))
+    return `Wear ${list(me.bestNames.slice(0,5))} near your face. Skip ${list(me.avoidNames)}, which can make skin look dull or shadowed.`;
+  if(/hair/.test(s)) return `Hair colours that suit ${me.name}: ${list(me.hair)}.`;
+  if(/gold|silver|metal|jewel/.test(s)) return `Your best metals: ${list(me.metals.map(m=>m.replace(/[^A-Za-z ]/g,'').trim()))}.`;
+  if(/second/.test(s) && r.runnerUp) return `Your second tone is ${caToneName(r.runnerUp)}. It came out close to ${me.name}, so its shades are a safe backup when you can't find your exact colours.`;
+  if(/wrong|sure|accurate|right|trust|doubt|think i/.test(s)){
+    const tips = [];
+    if(!r.whiteRef) tips.push('hold white paper next to your face');
+    if(r.aiOverruled) tips.push('take another look at the drapes where you and I disagreed');
+    tips.push('redo it by a window in daylight with no makeup');
+    return `Your result has ${r.confidence} confidence. ${r.secondClose ? `${caToneName(r.runnerUp)} was very close, so you may sit between the two. ` : ''}To be surer, ${list(tips)}.`;
+  }
+  const words = ['t','v','c'].map(a=>mbAxisWord(a, ax[a]));
+  return `You read as ${words[0]}, ${words[1]} and ${words[2]}, which is why ${me.name} fits. ${r.answers?.length ? 'Your quiz answers and draping picks pointed the same way. ' : ''}Ask me about lipstick, clothes, hair or another tone.`;
 }
 </script>
 
